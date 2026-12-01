@@ -91,10 +91,36 @@ def fetch_indicator(country, indicator):
     return year, value
 
 
+# Recognize explicit natural-language requests for supported public indicators.
+def public_selection(question):
+    if not isinstance(question, str):
+        return None
+    q = question.strip().rstrip("?.!").strip()
+    match = re.fullmatch(
+        r"(?:please\s+)?(?:research|what is|show me|find|look up) "
+        r"(?:the )?(?:latest |current )?(inflation|gdp growth|unemployment)"
+        r"(?: rate)? (?:for|in) (.+)",
+        q,
+        re.I,
+    )
+    if not match:
+        return None
+    country = next(
+        (
+            code
+            for code, name in COUNTRIES.items()
+            if match[2].casefold() in (code.casefold(), name.casefold())
+        ),
+        None,
+    )
+    return (match[1].lower(), country) if country else None
+
+
 # Return whether research request.
 def is_research_request(question):
     return isinstance(question, str) and bool(
-        re.match(r"^(?:please\s+)?research\s+", question.strip(), re.I)
+        public_selection(question)
+        or re.match(r"^(?:please\s+)?research\s+", question.strip(), re.I)
     )
 
 
@@ -105,11 +131,8 @@ def try_research(question):
     # Return `None` when `not is_research_request(q)`.
     if not is_research_request(q):
         return None
-    match = re.fullmatch(
-        r"research (inflation|gdp growth|unemployment) for ([a-z]{2})", q, re.I
-    )
-    # Return the selected result when `not match or match[2].upper() not in COUNTRIES`.
-    if not match or match[2].upper() not in COUNTRIES:
+    selection = public_selection(q)
+    if not selection:
         return {
             "answer": "Supported research: Research inflation for US; Research GDP growth for US; Research unemployment for US. Country codes: "
             + ", ".join(COUNTRIES)
@@ -117,7 +140,7 @@ def try_research(question):
             "table": None,
             "error": None,
         }
-    indicator, country = match[1].lower(), match[2].upper()
+    indicator, country = selection
     code, label, unit = INDICATORS[indicator]
     timer = DebugTimer("RESEARCH")
     try:

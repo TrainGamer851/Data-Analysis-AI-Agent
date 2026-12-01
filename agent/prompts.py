@@ -59,6 +59,9 @@ CODE GENERATION RULES:
 - Always assign the final answer to result.
 
 DATA ACCURACY RULES:
+- Listed prices are not sales revenue. Revenue requires actual transaction revenue or selling price and quantity sold. Rating counts are not sales quantities or unique customers.
+- For recommendations and executive summaries, calculate evidence in a flat dictionary or table; do not generate nested narrative objects in code.
+- External market facts must not be invented. If external evidence is unavailable, state the limitation.
 - Use existing column names exactly as supplied.
 - Business schema hints are candidate meanings, not verified definitions.
 - Confirm candidate meanings using column descriptions and the question.

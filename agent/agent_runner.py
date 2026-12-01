@@ -20,6 +20,7 @@ from agent.result_formatter import (
     escape_text,
     readable_label,
     format_named_value,
+    format_structured_value,
     extract_record_table,
     describe_record_table,
     summarize_financial_table,
@@ -652,6 +653,12 @@ def run_analysis(
     try:
         # Run the recommendation analysis when `explain`.
         if explain:
+            from agent.catalog_quality import catalog_guard
+
+            guarded = catalog_guard(df, question)
+            if guarded is not None:
+                return guarded
+
             from agent.recommendations import try_recommendation
 
             recommendation_result = try_recommendation(df, question)
@@ -1498,7 +1505,7 @@ def describe_plainly(last):
             "- **"
             + escape_text(readable_label(key))
             + ":** "
-            + format_named_value(key, item)
+            + format_structured_value(key, item)
             for key, item in value.items()
         ]
 

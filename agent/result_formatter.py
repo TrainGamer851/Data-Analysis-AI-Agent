@@ -71,6 +71,22 @@ def format_named_value(name, value):
         if "correlation" in label:
             return f"{value:.4f}"
 
+        # A threshold in a count label is not the unit of the result.
+        if (
+            re.search(r"\b(?:count|records?|rows?|products?)\b", label)
+            and not re.search(
+                r"^(?:%|pct|percent|percentage|share|proportion|rate)\b|\b(?:share|proportion|percentage|percent|pct|rate)\b",
+                label,
+            )
+            and value == int(value)
+        ):
+            return f"{int(value):,}"
+
+        if re.fullmatch(
+            r"(?:average|avg|mean|median|std|standard deviation) rating", label
+        ):
+            return f"{value:.2f}"
+
         # Return the selected result when `label.endswith((' pct', ' percent', ' percentage', '%'))`.
         if label.endswith((" pct", " percent", " percentage", "%")):
             return f"{value:,.2f}%"
@@ -1380,3 +1396,30 @@ def summarize_financial_table(records):
     )
 
     return None
+
+
+# Render bounded nested evidence as Markdown rather than Python repr strings.
+def format_structured_value(name, value, depth=0):
+    if is_scalar(value):
+        return format_named_value(name, value)
+    if depth >= 4:
+        return "Additional nested detail omitted."
+    if isinstance(value, dict):
+        lines = [
+            "  " * (depth + 1)
+            + "- **"
+            + escape_text(readable_label(key))
+            + ":** "
+            + format_structured_value(key, item, depth + 1)
+            for key, item in list(value.items())[:20]
+        ]
+    elif isinstance(value, list):
+        lines = [
+            "  " * (depth + 1) + "- " + format_structured_value(name, item, depth + 1)
+            for item in value[:20]
+        ]
+    else:
+        return escape_text(value)
+    if len(value) > 20:
+        lines.append("  " * (depth + 1) + "- Additional entries omitted.")
+    return "\n" + "\n".join(lines) if lines else "None"
