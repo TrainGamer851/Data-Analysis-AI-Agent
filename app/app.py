@@ -507,6 +507,20 @@ def analyze_question_with_chart(
                 )
 
                 figure = build_chart(result_df)
+                if figure is not None and isinstance(figure.layout.meta, dict):
+                    labels = figure.layout.meta.get("category_index")
+                    if labels:
+                        answer += (
+                            "\n\n**Chart category index**\n\n"
+                            + business_table_to_markdown(
+                                pd.DataFrame(
+                                    {
+                                        "Category ID": range(1, len(labels) + 1),
+                                        "Category": labels,
+                                    }
+                                )
+                            )
+                        )
 
                 debug_log(
                     "CHART",

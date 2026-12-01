@@ -23,6 +23,8 @@ def readable_label(value):
         flags=re.IGNORECASE,
     )
 
+    if text.startswith("% ") and text.endswith(" %"):
+        text = text[:-2]
     return text[:1].upper() + text[1:]
 
 
@@ -30,6 +32,7 @@ def readable_label(value):
 def escape_text(value):
 
     text = " ".join(str(value).split())
+    text = re.sub(r"\s*\|\s*", " | ", text)
 
     return re.sub(
         r"([\\`*_{}\[\]()<>#+!|~])",
@@ -71,6 +74,9 @@ def format_named_value(name, value):
         if "correlation" in label:
             return f"{value:.4f}"
 
+        if re.match(r"^(?:%|pct\b|percent\b|percentage\b)", label):
+            return f"{value:,.2f}%"
+
         # A threshold in a count label is not the unit of the result.
         if (
             re.search(r"\b(?:count|records?|rows?|products?)\b", label)
@@ -82,8 +88,8 @@ def format_named_value(name, value):
         ):
             return f"{int(value):,}"
 
-        if re.fullmatch(
-            r"(?:average|avg|mean|median|std|standard deviation) rating", label
+        if re.search(
+            r"\b(?:average|avg|mean|median|std|standard deviation) rating$", label
         ):
             return f"{value:.2f}"
 
@@ -1410,7 +1416,17 @@ def format_structured_value(name, value, depth=0):
             + "- **"
             + escape_text(readable_label(key))
             + ":** "
-            + format_structured_value(key, item, depth + 1)
+            + format_structured_value(
+                (
+                    f"{key} count"
+                    if name.lower().replace("_", " ")
+                    in {"invalid numeric values", "missing values"}
+                    and isinstance(item, (int, float))
+                    else key
+                ),
+                item,
+                depth + 1,
+            )
             for key, item in list(value.items())[:20]
         ]
     elif isinstance(value, list):

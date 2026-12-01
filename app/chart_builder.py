@@ -1,3 +1,6 @@
+import re
+import html
+from plotly.subplots import make_subplots
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -345,10 +348,26 @@ def build_chart(table):
 
     x_values = df[x_column].astype(str).tolist()
 
-    figure = go.Figure()
+    numbered = not is_time_series and any(len(value) > 32 for value in x_values)
+    full_labels = [re.sub(r"\s*\|\s*", " | ", value) for value in x_values]
+    if numbered:
+        x_values = [str(i + 1) for i in range(len(df))]
+        metrics = numeric_columns[:3] if not growth_columns else metrics
+        debug_log("CHART", "Using numbered category labels and separate metric panels")
+    figure = (
+        make_subplots(
+            rows=len(metrics),
+            cols=1,
+            shared_xaxes=True,
+            subplot_titles=[clean_column_header(c) for c in metrics],
+            vertical_spacing=0.12,
+        )
+        if numbered
+        else go.Figure()
+    )
 
     # Create one chart trace for each selected metric and apply its matching unit format.
-    for column in metrics:
+    for panel, column in enumerate(metrics, 1):
         label = clean_column_header(column)
         column_type = get_column_type(column)
 
@@ -384,6 +403,10 @@ def build_chart(table):
             hover_format = "%{y:,.2f}"
 
         hover_template = "%{x}<br>" + label + ": " + hover_format + "<extra></extra>"
+
+        if numbered:
+            hover_options["text"] = [html.escape(value) for value in full_labels]
+            hover_template = hover_template.replace("%{x}", "%{x}: %{text}")
 
         use_line = (
             is_time_series
@@ -424,7 +447,8 @@ def build_chart(table):
                     hovertemplate=hover_template,
                     **hover_options,
                     **bar_options,
-                )
+                ),
+                **({"row": panel, "col": 1} if numbered else {}),
             )
 
     metric_title = " and ".join(clean_column_header(column) for column in metrics)
@@ -516,6 +540,34 @@ def build_chart(table):
         figure.update_yaxes(
             tickformat=",d",
         )
+
+    if numbered:
+        figure.update_layout(
+            title=dict(text="Business metrics by category", y=0.98),
+            height=260 * len(metrics) + 90,
+            showlegend=False,
+            margin=dict(l=65, r=25, t=100, b=65),
+            meta={"category_index": full_labels},
+        )
+        for panel, column in enumerate(metrics, 1):
+            kind = get_column_type(column)
+            currency = get_chart_currency(kind)
+            figure.update_xaxes(
+                row=panel,
+                col=1,
+                tickangle=0,
+                showticklabels=True,
+                title_text="Category ID",
+            )
+            figure.update_yaxes(
+                row=panel,
+                col=1,
+                title_text=clean_column_header(column),
+                tickprefix=CURRENCY_PREFIXES[currency] if currency else "",
+                ticksuffix="%" if kind == "percentage" else "",
+                tickformat=",.2f" if currency or kind == "percentage" else ",.2~f",
+                rangemode="tozero",
+            )
 
     debug_log(
         "CHART",

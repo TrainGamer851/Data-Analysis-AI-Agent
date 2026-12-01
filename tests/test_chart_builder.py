@@ -775,3 +775,26 @@ def test_inferred_dimension_preserves_input():
         1000.5678,
         2000.1234,
     ]
+
+
+def test_long_categories_numbered_metric_panels():
+    table = [
+        {
+            "Subcategory": "Electronics|" + "A" * 40,
+            "Product Count": 233,
+            "Avg Customer Rating": 4.15,
+            "Avg Discount %": 59.38,
+        },
+        {
+            "Subcategory": "Electronics|" + "B" * 40,
+            "Product Count": 76,
+            "Avg Customer Rating": 4.03,
+            "Avg Discount %": 69.82,
+        },
+    ]
+    figure = build_chart(table)
+    assert len(figure.data) == 3
+    assert list(figure.data[0].x) == ["1", "2"]
+    assert figure.data[1].yaxis == "y2"
+    assert figure.layout.meta["category_index"][0] == "Electronics | " + "A" * 40
+    assert figure.layout.yaxis3.ticksuffix == "%"
