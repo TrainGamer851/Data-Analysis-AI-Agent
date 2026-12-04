@@ -19,7 +19,6 @@ from agent.prompts import (
 # Verify provider settings, credential validation, and response handling.
 def test_model_configuration(monkeypatch):
     # Set up environment variables for the NRP provider to ensure consistent test behavior.
-    """Check that NRP settings are loaded correctly."""
     # Specify the LLM provider to be NRP for this test.
     monkeypatch.setenv("LLM_PROVIDER", "nrp")
     # Provide explicit values so the test does not depend on the local environment.
@@ -40,7 +39,6 @@ def test_model_configuration(monkeypatch):
 # Missing credentials should raise an error.
 def test_missing_api_key(monkeypatch):
     # Set up environment variables for the NRP provider to ensure consistent test behavior.
-    """Missing credentials should raise an error."""
     # Specify the LLM provider to be NRP for this test.
     monkeypatch.setenv("LLM_PROVIDER", "nrp")
     # Ensure no developer or CI environment key can mask the missing-key case.
@@ -53,7 +51,6 @@ def test_missing_api_key(monkeypatch):
 # Check that an OpenAI-compatible client is created.
 def test_client_creation(monkeypatch):
     # Set up environment variables for the NRP provider to ensure consistent test behavior.
-    """Check that an OpenAI-compatible client is created."""
     # Specify the LLM provider to be NRP for this test.
     monkeypatch.setenv("LLM_PROVIDER", "nrp")
     # Supply the required NRP credential before constructing the client.
@@ -66,7 +63,6 @@ def test_client_creation(monkeypatch):
 # Check response handling without making an API request.
 def test_generate_response(monkeypatch):
     # Set up environment variables for the NRP provider to ensure consistent test behavior.
-    """Check response handling without making an API request."""
     # Specify the LLM provider to be NRP for this test.
     monkeypatch.setenv("LLM_PROVIDER", "nrp")
     # Configure the provider and prepare a mocked completion response.
@@ -91,7 +87,6 @@ def test_generate_response(monkeypatch):
 # The prompt should include actual dataset columns.
 def test_business_analysis_prompt():
     # Test that the analysis prompt correctly incorporates the dataframe schema and the business question.
-    """The prompt should include actual dataset columns."""
     # Use a small dataframe with representative business columns.
     df = pd.DataFrame(
         {
@@ -116,7 +111,6 @@ def test_business_analysis_prompt():
 # The system prompt should require dataset-based calculations.
 def test_code_generation_instructions():
     # Verify that the system prompt contains essential instructions for code generation.
-    """The system prompt should require dataset-based calculations."""
     # Confirm core constraints are included in the instructions.
     assert "pandas" in SYSTEM_PROMPT.lower()
     assert "result" in SYSTEM_PROMPT
@@ -126,7 +120,6 @@ def test_code_generation_instructions():
 # Recommendations should use evidence and acknowledge limitations.
 def test_business_recommendation_prompt():
     # Build the recommendation prompt and check that it includes key instructions and context.
-    """Recommendations should use evidence and acknowledge limitations."""
     # Ensure recommendations address both external evidence and citations.
     assert "recommendations" in BUSINESS_RECOMMENDATION_PROMPT.lower()
     assert "external" in BUSINESS_RECOMMENDATION_PROMPT.lower()
@@ -136,7 +129,6 @@ def test_business_recommendation_prompt():
 # Recommendation prompts should contain calculated evidence.
 def test_recommendation_uses_supplied_evidence():
     # Provide a question, calculation results, and research sources to the recommendation prompt.
-    """Recommendation prompts should contain calculated evidence."""
     # Supply verified calculation output alongside a research source.
     prompt = build_recommendation_prompt(
         question="How can we improve profitability?",
@@ -157,7 +149,6 @@ def test_recommendation_uses_supplied_evidence():
 # The prompt must disclose when research was not performed.
 def test_recommendation_without_research():
     # Test the behavior when no research sources are provided.
-    """The prompt must disclose when research was not performed."""
     # Omit research sources to exercise the no-research fallback.
     prompt = build_recommendation_prompt(
         question="Which category needs improvement?",
@@ -175,7 +166,6 @@ def test_recommendation_without_research():
 # Ollama should use the local Qwen3 model.
 def test_ollama_model_configuration(monkeypatch):
     # Set up environment variables for Ollama provider.
-    """Ollama should use the local Qwen3 model."""
     from agent.llm_client import get_model_config
 
     # Select Ollama and set its model and local-compatible endpoint.
@@ -197,7 +187,6 @@ def test_ollama_model_configuration(monkeypatch):
 # Ollama should work without an NRP API key.
 def test_ollama_does_not_require_nrp_key(monkeypatch):
     # Configure Ollama provider without setting NRP API key to test fallback behavior.
-    """Ollama should work without an NRP API key."""
     from agent.llm_client import get_model_config
 
     # Remove NRP credentials to prove the local provider does not depend on them.
@@ -213,7 +202,6 @@ def test_ollama_does_not_require_nrp_key(monkeypatch):
 # Ollama client should connect to localhost.
 def test_ollama_client_creation(monkeypatch):
     # Set up environment variables for the Ollama provider to point to the local API.
-    """Ollama client should connect to localhost."""
     from agent.llm_client import get_client
 
     # Point the client at the local Ollama-compatible API.
@@ -278,7 +266,6 @@ def test_ollama_generate_response(monkeypatch):
 # Switching providers should select the correct configuration.
 def test_switch_from_ollama_to_nrp(monkeypatch):
     # Test switching from Ollama to NRP provider and verify configurations.
-    """Switching providers should select the correct configuration."""
     from agent.llm_client import get_model_config
 
     # Start with Ollama, then change environment settings to NRP.

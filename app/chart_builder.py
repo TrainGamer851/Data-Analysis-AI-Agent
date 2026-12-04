@@ -1,3 +1,7 @@
+import re
+import html
+import textwrap
+from plotly.subplots import make_subplots
 import pandas as pd
 import plotly.graph_objects as go
 
@@ -16,6 +20,8 @@ from app.table_formatter import (
     get_column_type,
     clean_column_header,
 )
+
+from app.temporal_order import order_temporal_table
 
 MAX_CHART_ROWS = 30
 
@@ -38,6 +44,10 @@ TIME_COLUMNS = {
     "date",
     "order date",
     "quarter",
+    "year month",
+    "year month str",
+    "hour",
+    "hour of day",
 }
 
 DIMENSION_COLUMNS = {
@@ -59,10 +69,9 @@ DIMENSION_COLUMNS = {
 
 # Resolve a supported currency from a chart metric type, including legacy USD columns.
 def get_chart_currency(column_type):
-
-    # Treat legacy monetary results without a currency suffix as USD, matching table display behavior.
-    if column_type == "money":
-        return "USD"
+    # Resolve a supported currency from a chart metric type, including legacy USD
+    # columns using the supplied inputs and returning the appropriate result for
+    # the calling.
 
     # Extract the currency code from the metric type before configuring chart labels.
     if column_type.startswith("money:"):
@@ -91,6 +100,9 @@ def is_chart_dimension(column, series):
     column_type = get_column_type(column)
 
     # Exclude identifiers so charts do not group metrics by arbitrary record keys.
+    if normalized in {"time of day", "daypart", "day part", "weekday", "day of week"}:
+        return series.notna().all() and all(isinstance(v, str) for v in series)
+
     if column_type == "identifier":
         return False
 
@@ -146,8 +158,9 @@ def is_chart_dimension(column, series):
     return True
 
 
-# Validate the result table, select one grouping dimension and compatible metrics, then build a Plotly chart.
-def build_chart(table):
+def build_chart(table, question=""):
+    # Validate the result table, select one grouping dimension and compatible
+    # metrics, then build a Plotly chart.
 
     chart_timer = DebugTimer("CHART")
 
@@ -165,7 +178,14 @@ def build_chart(table):
 
         return None
 
-    df = pd.DataFrame(table).copy()
+    df = order_temporal_table(pd.DataFrame(table).copy(), question)
+    partial_periods = set()
+    # before applying this branch.
+    if "Partial Observed Coverage" in df and "Year Month" in df:
+        partial_periods = set(
+            df.loc[df["Partial Observed Coverage"].eq(True), "Year Month"].astype(str)
+        )
+        df = df.drop(columns=["Partial Observed Coverage"])
 
     debug_log(
         "CHART",
@@ -194,6 +214,24 @@ def build_chart(table):
         "CHART DIMENSION",
         "Inspecting table for chart dimensions",
     )
+
+    # Combine an unambiguous year/month pair without aggregating any rows.
+    fields = {normalize_column(c): c for c in df.columns}
+    if "year" in fields and "month" in fields and "year month" not in fields:
+        year, month = fields["year"], fields["month"]
+        dates = pd.to_datetime(
+            {
+                "year": pd.to_numeric(df[year], errors="coerce"),
+                "month": pd.to_numeric(df[month], errors="coerce"),
+                "day": 1,
+            },
+            errors="coerce",
+        )
+        if dates.notna().all() and dates.is_unique:
+            df = df.assign(**{"Year Month": dates.dt.strftime("%Y-%m")})
+            df = df.drop(columns=[year, month])
+            df = order_temporal_table(df, question)
+            debug_log("CHART", "Combined year and month into chronological dimension")
 
     time_columns = [
         column for column in df.columns if normalize_column(column) in TIME_COLUMNS
@@ -340,15 +378,101 @@ def build_chart(table):
     )
 
     # Sort time-series rows chronologically before constructing the x-axis values.
-    if is_time_series:
-        df = df.sort_values(x_column)
 
     x_values = df[x_column].astype(str).tolist()
 
-    figure = go.Figure()
+    numbered = not is_time_series and (
+        any(len(value) > 32 for value in x_values)
+        or sum(max(8, len(value)) for value in x_values) > 80
+    )
+    full_labels = [re.sub(r"\s*\|\s*", " | ", value) for value in x_values]
+    horizontal = bool(question and not is_time_series and numbered)
+    if horizontal:
+        numbered = False
+    if numbered:
+        x_values = [str(i + 1) for i in range(len(df))]
+    if not growth_columns:
+        requested = normalize_column(question)
+        requested = re.sub(r"\b(?:percentage|percent|pct)\b", "", requested)
+        requested = re.sub(r"\s+", " ", requested)
+        requested = re.sub(r"\bcounts\b", "count", requested)
+
+        def explicitly_requested(column):
+            # applicable rules to produce the result required by the
+            # calling code.
+            name = normalize_column(column)
+            name = re.sub(r" (?:usd|eur|gbp|cad|aud|inr|jpy|cny|pct)$", "", name)
+            name = re.sub(r"\bavg\b", "average", name)
+            name = re.sub(r"\s*(?:%|pct)$", "", name).strip()
+            name = re.sub(r"\s*\(currency unspecified\)", "", name).strip()
+            name = re.sub(r"^(?:total|weighted) ", "", name)
+            if name == "observed days":
+                return bool(
+                    re.search(
+                        r"\b(?:number of |total )?observed days\b",
+                        re.sub(r"records per observed day[s]?", "", requested),
+                    )
+                )
+            # requested before applying this branch.
+            if name.startswith("average ") and name[8:] in requested:
+                return True
+            # requested before applying this branch.
+            if name == "record count" and "record count" in requested:
+                return True
+            # requested before applying this branch.
+            if "profit margin" in name and "profit margin" in requested:
+                return True
+            # 'contribution' in requested before applying this branch.
+            if "revenue contribution" in name and "contribution" in requested:
+                return True
+            return bool(re.search(r"\b" + re.escape(name) + r"\b", requested)) and not (
+                name == "net profit"
+                and "net profit margin" in requested
+                and not re.search(r"\bnet profit\b(?! margin)", requested)
+            )
+
+        if "month-over-month" in requested:
+            requested += " mom change"
+        if "profitability" in requested:
+            requested += " profit margin"
+        selected = [c for c in numeric_columns if explicitly_requested(c)]
+        metrics = sorted(numeric_columns, key=lambda c: not explicitly_requested(c))[
+            : max(3, min(6, len(selected)))
+        ]
+    first_type = get_column_type(metrics[0])
+    chart_currency = get_chart_currency(first_type)
+    # Separate unlike units, including ordinary numeric measures with unknown units.
+    kinds = [get_column_type(c) for c in metrics]
+    panels = (
+        horizontal
+        or numbered
+        or len(set(kinds)) > 1
+        or (len(metrics) > 1 and "number" in kinds)
+    )
+    if panels:
+        debug_log("CHART", "Using separate metric panels")
+    figure = (
+        make_subplots(
+            rows=len(metrics),
+            cols=1,
+            shared_xaxes=not horizontal,
+            subplot_titles=[
+                re.sub(
+                    r"\s*\(currency unspecified\)",
+                    "",
+                    clean_column_header(c),
+                    flags=re.I,
+                )
+                for c in metrics
+            ],
+            vertical_spacing=min(0.10, 0.6 / max(1, len(metrics) - 1)),
+        )
+        if panels
+        else go.Figure()
+    )
 
     # Create one chart trace for each selected metric and apply its matching unit format.
-    for column in metrics:
+    for panel, column in enumerate(metrics, 1):
         label = clean_column_header(column)
         column_type = get_column_type(column)
 
@@ -385,6 +509,18 @@ def build_chart(table):
 
         hover_template = "%{x}<br>" + label + ": " + hover_format + "<extra></extra>"
 
+        if numbered:
+            hover_options["text"] = [html.escape(value) for value in full_labels]
+            hover_options["textposition"] = "none"
+            hover_template = hover_template.replace("%{x}", "%{x}: %{text}")
+
+        if horizontal:
+            hover_template = (
+                hover_template.replace("%{x}", "%{label}")
+                .replace("%{y", "%{x")
+                .replace("%{label}", "%{y}")
+            )
+
         use_line = (
             is_time_series
             and "year" in normalize_column(x_column)
@@ -402,7 +538,8 @@ def build_chart(table):
                     connectgaps=False,
                     hovertemplate=hover_template,
                     **hover_options,
-                )
+                ),
+                **({"row": panel, "col": 1} if panels else {}),
             )
 
         # Use grouped bars when the result is not an annual time series.
@@ -416,15 +553,39 @@ def build_chart(table):
                     for value in df[column]
                 ]
 
+            if question:
+                metric_name = normalize_column(column)
+                color = (
+                    "#10B981"
+                    if "profit" in metric_name
+                    else (
+                        "#06B6D4"
+                        if "contribution" in metric_name
+                        else (
+                            "#A78BFA"
+                            if "discount" in metric_name
+                            else (
+                                "#F59E0B"
+                                if "count" in metric_name
+                                else "#10B981" if "rating" in metric_name else "#3B82F6"
+                            )
+                        )
+                    )
+                )
+                bar_options["marker_color"] = [
+                    "#EF4444" if pd.notna(v) and v < 0 else color for v in df[column]
+                ]
             figure.add_trace(
                 go.Bar(
-                    x=x_values,
-                    y=df[column].tolist(),
+                    x=df[column].tolist() if horizontal else x_values,
+                    y=x_values if horizontal else df[column].tolist(),
+                    orientation="h" if horizontal else "v",
                     name=label,
                     hovertemplate=hover_template,
                     **hover_options,
                     **bar_options,
-                )
+                ),
+                **({"row": panel, "col": 1} if panels else {}),
             )
 
     metric_title = " and ".join(clean_column_header(column) for column in metrics)
@@ -466,7 +627,11 @@ def build_chart(table):
         yaxis_title=(
             f"Amount ({chart_currency})"
             if chart_currency is not None
-            else "Percentage" if first_type == "percentage" else "Value"
+            else (
+                "Percentage"
+                if first_type == "percentage"
+                else clean_column_header(metrics[0]) if len(metrics) == 1 else "Value"
+            )
         ),
         hovermode="closest",
     )
@@ -516,6 +681,171 @@ def build_chart(table):
         figure.update_yaxes(
             tickformat=",d",
         )
+
+    # Keep every data point; thin only the displayed tick labels.
+    step = max(1, (len(x_values) + 7) // 8)
+    if step > 1 and is_time_series:
+        figure.update_xaxes(tickmode="array", tickvals=x_values[::step])
+
+    if panels:
+        figure.update_layout(
+            title=dict(text=f"Business metrics by {dimension_title}", y=0.98),
+            height=(210 if question and len(df) <= 4 else 260) * len(metrics) + 90,
+            showlegend=False,
+            margin=dict(l=65, r=25, t=100, b=65),
+            meta={"category_index": full_labels} if numbered else {},
+        )
+        for panel, column in enumerate(metrics, 1):
+            kind = get_column_type(column)
+            currency = get_chart_currency(kind)
+            figure.update_xaxes(
+                row=panel,
+                col=1,
+                tickangle=0,
+                showticklabels=panel == len(metrics),
+                title_text=(
+                    ("Category ID" if numbered else dimension_title)
+                    if panel == len(metrics)
+                    else ""
+                ),
+            )
+            figure.update_yaxes(
+                row=panel,
+                col=1,
+                title_text=re.sub(
+                    r"\s*\(currency unspecified\)",
+                    "",
+                    clean_column_header(column),
+                    flags=re.I,
+                ),
+                tickprefix=CURRENCY_PREFIXES[currency] if currency else "",
+                ticksuffix="%" if kind == "percentage" else "",
+                tickformat=",.2f" if currency or kind == "percentage" else ",.2~f",
+                rangemode="tozero",
+            )
+
+    if horizontal:
+        figure.update_layout(
+            height=max(380, len(metrics) * (100 + 30 * len(df))),
+            margin=dict(l=180, r=25, t=100, b=65),
+        )
+        for panel, column in enumerate(metrics, 1):
+            kind = get_column_type(column)
+            currency = get_chart_currency(kind)
+            figure.update_xaxes(
+                row=panel,
+                col=1,
+                type="linear",
+                showticklabels=True,
+                tickmode="auto",
+                title_text="",
+                tickprefix=CURRENCY_PREFIXES[currency] if currency else "",
+                ticksuffix="%" if kind == "percentage" else "",
+                tickformat=",.2f" if currency or kind == "percentage" else ",.2~f",
+                rangemode="tozero",
+            )
+            figure.update_yaxes(
+                row=panel,
+                col=1,
+                type="category",
+                autorange="reversed",
+                title_text="",
+                tickprefix="",
+                ticksuffix="",
+                tickformat="",
+                rangemode="normal",
+                tickmode="array",
+                tickvals=x_values,
+                ticktext=[
+                    "<br>".join(html.escape(part) for part in textwrap.wrap(v, 24))
+                    for v in x_values
+                ],
+            )
+        debug_log("CHART", "Horizontal layout selected for crowded category labels")
+    for period in partial_periods:
+        if period in x_values:
+            figure.add_vline(x=period, line_color="#F59E0B", line_dash="dot")
+    if partial_periods:
+        figure.add_annotation(
+            text="Partial observed coverage: " + ", ".join(sorted(partial_periods)),
+            xref="paper",
+            yref="paper",
+            x=0,
+            y=1,
+            yshift=38,
+            xanchor="left",
+            showarrow=False,
+            font=dict(color="#F59E0B"),
+        )
+
+    # Moderate labels remain readable in static exports, not only hover text.
+    if numbered and len(full_labels) <= 8 and max(map(len, full_labels)) <= 32:
+        figure.update_xaxes(
+            row=len(metrics),
+            col=1,
+            tickmode="array",
+            tickvals=x_values,
+            ticktext=[
+                f"{i+1}<br>"
+                + "<br>".join(html.escape(part) for part in textwrap.wrap(label, 12))
+                for i, label in enumerate(full_labels)
+            ],
+        )
+        figure.update_layout(margin=dict(b=105))
+
+    # Include the mapping in the exported figure, not only in application metadata.
+    if numbered and (len(full_labels) > 8 or max(map(len, full_labels)) > 32):
+        index_lines = []
+        for i, label in enumerate(full_labels, 1):
+            index_lines.extend(
+                html.escape(line) for line in textwrap.wrap(f"{i}: {label}", 65)
+            )
+        index_height = 18 * len(index_lines) + 40
+        figure.add_annotation(
+            text="<b>Category index</b><br>" + "<br>".join(index_lines),
+            xref="paper",
+            yref="paper",
+            x=0,
+            y=0,
+            xanchor="left",
+            yanchor="top",
+            yshift=-65,
+            align="left",
+            showarrow=False,
+            font=dict(size=11),
+        )
+        figure.update_layout(
+            height=figure.layout.height + index_height,
+            margin=dict(b=65 + index_height),
+        )
+
+    # metrics)) before applying this branch.
+    if any("currency unspecified" in str(c).lower() for c in metrics):
+        figure.add_annotation(
+            text="Currency: unspecified",
+            xref="paper",
+            yref="paper",
+            x=0,
+            y=1,
+            yshift=58 if partial_periods else 38,
+            xanchor="left",
+            showarrow=False,
+        )
+
+    if partial_periods or any(
+        "currency unspecified" in str(c).lower() for c in metrics
+    ):
+        figure.update_layout(margin=dict(t=150 if partial_periods else 120))
+    if question:
+        for i, column in enumerate(metrics, 1):
+            if (
+                get_column_type(column) == "money"
+                or get_chart_currency(get_column_type(column))
+            ) and df[column].abs().max() >= 100000:
+                axis = ("xaxis" if horizontal else "yaxis") + (
+                    str(i) if panels and i > 1 else ""
+                )
+                figure.layout[axis].update(tickformat="~s")
 
     debug_log(
         "CHART",

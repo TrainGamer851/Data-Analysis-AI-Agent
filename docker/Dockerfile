@@ -5,8 +5,8 @@ FROM python:3.12-slim
  
 ARG PANDAS_VERSION
 ARG NUMPY_VERSION
-LABEL pandas=$PANDAS_VERSION
-RUN pip install --no-cache-dir pandas==$PANDAS_VERSION numpy==$NUMPY_VERSION
+LABEL pandas=$PANDAS_VERSION sandbox_dependencies=2
+RUN pip install --no-cache-dir pandas==$PANDAS_VERSION numpy==$NUMPY_VERSION "pyarrow>=16" "scipy>=1.13"
  
 # The worker script is bind-mounted read-only at run time.
 ENV PYTHONDONTWRITEBYTECODE=1

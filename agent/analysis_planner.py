@@ -2,7 +2,7 @@ import re
 import numpy as np
 from agent import calculation_library as lib
 from agent.debug_logger import debug_log, DebugTimer
-from agent.result_formatter import escape_text
+from agent.result_formatter import escape_text, format_formula
 from agent.currency_units import get_explicit_currency
 
 
@@ -13,7 +13,7 @@ def try_planned_analysis(df, question):
     q = question.strip().rstrip("?.!").strip()
     # Explicit wording keeps legacy routes and compound questions unchanged.
     match = re.fullmatch(
-        r"(?:please\s+)?(?:calculate|compute|find|what is) (?:the )?(?:overall )?(.+)",
+        r"(?:please\s+)?(?:now\s+)?(?:calculate|compute|find|what is) (?:the )?(?:overall )?(.+)",
         q,
         re.I,
     )
@@ -21,6 +21,15 @@ def try_planned_analysis(df, question):
     if not match:
         return None
     intent = match.group(1).lower()
+    intent = re.sub(r"\s+using the same (?:data|dataset)$", "", intent)
+    intent = {
+        "return on advertising spend (roas)": "roas",
+        "return on advertising spend": "roas",
+        "return on ad spend (roas)": "roas",
+        "headcount": "employee headcount",
+        "number of employees": "employee headcount",
+        "total employee headcount": "employee headcount",
+    }.get(intent, intent)
     stat = re.fullmatch(
         r"(mean|median|minimum|maximum|sum|sample variance|sample standard deviation|population variance|population standard deviation) of column (.+)",
         match.group(1),
@@ -115,10 +124,22 @@ def try_planned_analysis(df, question):
             "marketing roi": "marketing ROI (advertising-return proxy)",
             "investment roi": "investment ROI",
         }.get(intent, intent)
-        answer = f"The {escape_text(label)} is **{lib.display(value, unit)}**."
-        # Update `answer` when `formula`.
+        display_value = (
+            f"{value:,.2f}"
+            if intent == "total inventory value" and unit is None
+            else lib.display(value, unit)
+        )
+        answer = f"The {escape_text(label)} is **{display_value}**."
+        if intent == "total inventory value" and unit is None:
+            answer += " Currency is unspecified."
+        if intent in {"roas", "return on ad spend"}:
+            answer = f"Return on advertising spend (ROAS) is **{value:,.2f}×**. Each unit of advertising spend corresponds to {value:,.2f} units of recorded revenue; this does not establish profitability or incremental impact."
+        elif intent == "marketing roi":
+            answer += " This advertising-return proxy excludes other costs and does not establish overall profitability."
+        elif intent == "employee headcount":
+            answer += " Repeated employee identifiers are counted once; this is not necessarily current active headcount."
         if formula:
-            answer += f"\n\nCalculation: {escape_text(formula)}."
+            answer += f"\n\nCalculation: {format_formula(formula)}."
         debug_log("PLANNER", f"Trusted calculation completed: {intent}; no LLM request")
         return {"answer": answer, "table": None, "error": None}
     except lib.CalculationError as exc:

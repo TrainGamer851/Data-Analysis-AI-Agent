@@ -23,6 +23,8 @@ def readable_label(value):
         flags=re.IGNORECASE,
     )
 
+    if text.startswith("% ") and text.endswith(" %"):
+        text = text[:-2]
     return text[:1].upper() + text[1:]
 
 
@@ -30,15 +32,24 @@ def readable_label(value):
 def escape_text(value):
 
     text = " ".join(str(value).split())
+    text = re.sub(r"\s*\|\s*", " | ", text)
 
     return re.sub(
-        r"([\\`*_{}\[\]()<>#+!|~])",
+        r"([\\`*_{}\[\]<>#+!|~])",
         r"\\\1",
         text,
     )
 
 
-# Check whether a value can be displayed directly.
+def format_formula(value):
+    # Keep formula punctuation literal without interpreting column names as markup.
+    text = " ".join(str(value).split())
+    runs = re.findall(r"`+", text)
+    fence = "`" * (max(map(len, runs), default=0) + 1)
+    padding = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{padding}{text}{padding}{fence}"
+
+
 def is_scalar(value):
 
     return value is None or isinstance(
@@ -70,6 +81,25 @@ def format_named_value(name, value):
         # Return the selected result when `'correlation' in label`.
         if "correlation" in label:
             return f"{value:.4f}"
+
+        if re.match(r"^(?:%|pct\b|percent\b|percentage\b)", label):
+            return f"{value:,.2f}%"
+
+        # A threshold in a count label is not the unit of the result.
+        if (
+            re.search(r"\b(?:count|records?|rows?|products?)\b", label)
+            and not re.search(
+                r"^(?:%|pct|percent|percentage|share|proportion|rate)\b|\b(?:share|proportion|percentage|percent|pct|rate)\b",
+                label,
+            )
+            and value == int(value)
+        ):
+            return f"{int(value):,}"
+
+        if re.search(
+            r"\b(?:average|avg|mean|median|std|standard deviation) rating$", label
+        ):
+            return f"{value:.2f}"
 
         # Return the selected result when `label.endswith((' pct', ' percent', ' percentage', '%'))`.
         if label.endswith((" pct", " percent", " percentage", "%")):
@@ -168,12 +198,17 @@ def format_named_value(name, value):
                 f"Recognized monetary metric: {name}",
             )
 
-            return format_currency(value, "USD")
+            return f"{value:,.2f}"
 
         # Return the selected result when `isinstance(value, int)`.
         if isinstance(value, int):
             return f"{value:,}"
 
+        if re.search(
+            r"\b(?:revenue|sales amount|sales per record|transaction value|price|money|cost|salary|expense)\b",
+            label,
+        ):
+            return f"{value:,.2f}"
         return str(value)
 
     return escape_text(value)
@@ -1321,7 +1356,7 @@ def summarize_financial_table(records):
         # Append the value to `lines` when `valid_metric(threshold_column)`.
         if valid_metric(threshold_column):
             lines.append(
-                f"- **Sales comparison threshold:** " f"${row[threshold_column]:,.2f}"
+                f"- **Sales comparison threshold:** " f"{row[threshold_column]:,.2f}"
             )
 
         # Append the value to `lines` when `row[profit_column] < 0`.
@@ -1380,3 +1415,85 @@ def summarize_financial_table(records):
     )
 
     return None
+
+
+# Render bounded nested evidence as Markdown rather than Python repr strings.
+def format_structured_value(name, value, depth=0):
+    if is_scalar(value):
+        return format_named_value(name, value)
+    if depth >= 4:
+        return "Additional nested detail omitted."
+    if isinstance(value, dict):
+        lines = [
+            "  " * (depth + 1)
+            + "- **"
+            + escape_text(readable_label(key))
+            + ":** "
+            + format_structured_value(
+                (
+                    f"{key} count"
+                    if name.lower().replace("_", " ")
+                    in {"invalid numeric values", "missing values"}
+                    and isinstance(item, (int, float))
+                    else key
+                ),
+                item,
+                depth + 1,
+            )
+            for key, item in list(value.items())[:20]
+        ]
+    elif isinstance(value, list):
+        lines = [
+            "  " * (depth + 1) + "- " + format_structured_value(name, item, depth + 1)
+            for item in value[:20]
+        ]
+    else:
+        return escape_text(value)
+    if len(value) > 20:
+        lines.append("  " * (depth + 1) + "- Additional entries omitted.")
+    return "\n" + "\n".join(lines) if lines else "None"
+
+
+def structured_evidence_paragraphs(value):
+    # Preserve nested calculated evidence in bounded, readable sections.
+
+    def render(item, name="", depth=0):
+        if depth >= 12:
+            return ""
+        if isinstance(item, dict):
+            facts = []
+            sections = []
+            for key, val in list(item.items())[:20]:
+                if isinstance(val, (dict, list)):
+                    sections.append(render(val, key, depth + 1))
+                else:
+                    facts.append(render(val, key, depth + 1))
+            body = " ".join(f for f in facts if f)
+            return "\n\n".join(x for x in [body, *sections] if x)
+        if isinstance(item, list):
+            return "\n\n".join(
+                part for val in item[:20] if (part := render(val, name, depth + 1))
+            )
+        label = escape_text(readable_label(name))
+        rendered = format_named_value(name, item)
+        if isinstance(item, str) and name.lower() in {
+            "description",
+            "recommendation",
+            "reasoning",
+            "action",
+            "limitation",
+            "rationale",
+            "evaluation",
+        }:
+            return rendered.rstrip(".") + "."
+        return f"**{label}:** {rendered}." if label else rendered
+
+    groups = []
+    for key, item in list(value.items())[:20]:
+        label = escape_text(readable_label(key))
+        body = render(item, key)
+        if isinstance(item, (dict, list)):
+            groups.append(f"**{label}**\n\n{body}")
+        else:
+            groups.append(body)
+    return "\n\n".join(groups)

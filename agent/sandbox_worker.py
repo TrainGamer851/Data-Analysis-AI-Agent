@@ -259,7 +259,7 @@ def safe_correlation(
     right,
     method="pearson",
 ):
-    """Calculate correlation without requiring SciPy."""
+    # Calculate correlation without requiring SciPy.
 
     # Raise `TypeError` when `not isinstance(method, str)`.
     if not isinstance(method, str):

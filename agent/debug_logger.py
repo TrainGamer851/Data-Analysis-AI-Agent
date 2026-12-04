@@ -32,7 +32,6 @@ def debug_log(stage, message, *, job_id=None):
 
 
 class DebugTimer:
-    """Measure execution duration for an analysis stage."""
 
     # Initialize the object and store its starting state.
     def __init__(self, stage, *, job_id=None):

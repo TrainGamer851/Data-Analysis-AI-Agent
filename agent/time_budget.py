@@ -40,7 +40,7 @@ def request_timeout(
     reserve=0.0,
     minimum=MIN_REQUEST_TIME,
 ):
-    """Calculate a request timeout without consuming reserved time."""
+    # Calculate a request timeout without consuming reserved time.
 
     available = remaining_seconds() - reserve
     timeout = min(float(limit), available)

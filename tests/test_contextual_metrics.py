@@ -396,3 +396,69 @@ def test_unrelated_question_resets_intent(dataset):
     )
 
     assert result is None
+
+
+def test_explicit_context_filter_and_metric(dataset):
+    # Verify that changing an explicitly named metric retains the selected grouping and equality filter across completed conversational analysis turns.
+    history = turn(
+        "Show total of column Sales by column Region where column Category equals Technology."
+    )
+    result = try_contextual_analysis(
+        dataset, "Now show total of column Profit instead.", history
+    )
+    assert result["table"] == [{"Region": "West", "Total Profit": 100.0}]
+
+
+def test_explicit_context_share(dataset):
+    # Verify that a ranked group contribution is recalculated against all groups rather than trusting numerical values in historical assistant responses.
+    history = turn(
+        "Show total of column Sales by column Region.", "Invented total 999999"
+    )
+    history += turn("Which group has the highest total?")
+    result = try_contextual_analysis(
+        dataset, "What percentage does that group contribute?", history
+    )
+    assert "East" in result["answer"]
+    assert "60.00%" in result["answer"]
+
+
+def test_explicit_context_remove_filter(dataset):
+    # Verify that removing an active filter restores the complete dataset while retaining the original metric and grouping column selection.
+    history = turn(
+        "Show total of column Sales by column Region where column Category equals Technology."
+    )
+    result = try_contextual_analysis(dataset, "Remove the filter.", history)
+    assert result["table"] == [
+        {"Region": "West", "Total Sales": 400.0},
+        {"Region": "East", "Total Sales": 600.0},
+    ]
+
+
+def test_explicit_context_unrelated_reset(dataset):
+    # Verify that an unrelated completed question invalidates the previous explicit grouped analysis rather than silently reusing its analytical scope.
+    history = turn("Show total of column Sales by column Region.") + turn(
+        "How many customers?"
+    )
+    assert (
+        try_contextual_analysis(dataset, "Which group has the highest total?", history)
+        is None
+    )
+
+
+def test_explicit_context_tie(dataset):
+    # Verify that a tied ranking requests clarification instead of choosing an arbitrary group for a subsequent singular reference or contribution.
+    dataset["Sales"] = 100
+    history = turn("Show total of column Sales by column Region.")
+    result = try_contextual_analysis(
+        dataset, "Which group has the highest total?", history
+    )
+    assert "Clarification needed" in result["answer"]
+
+
+def test_explicit_context_empty_filter(dataset):
+    # Verify that an unmatched equality filter produces a clarification rather than inventing group totals or falling back to generated code.
+    result = try_contextual_analysis(
+        dataset,
+        "Show total of column Sales by column Region where column Category equals Unknown.",
+    )
+    assert "Clarification needed" in result["answer"]

@@ -549,7 +549,7 @@ def money_threshold_result(
     direction,
     threshold,
 ):
-    """Find groups satisfying a monetary threshold."""
+    # Find groups satisfying a monetary threshold.
 
     grouped = calculate_grouped_metrics(
         df,

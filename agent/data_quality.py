@@ -284,7 +284,7 @@ def inspect_column_quality(
     business_concepts=None,
     unit_hint=None,
 ):
-    """Collect data-quality evidence and warnings."""
+    # Collect data-quality evidence and warnings.
 
     concepts = set(business_concepts or [])
 
