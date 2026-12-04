@@ -13,6 +13,7 @@ agent.zip
 graphify-out
 .env.*
 !.env.example
+.env.example
 venv/
 .vscode/
 *.egg-info/
