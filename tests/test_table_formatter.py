@@ -19,8 +19,10 @@ def test_money_formatting():
 
     result = format_business_table(df)
 
-    assert result["Total Sales"].iloc[0] == "$2,326,534.35"
-    assert result["Total Profit"].iloc[0] == "$292,296.81"
+    # Verify the expected behavior against the test assertion.
+    assert result["Total Sales"].iloc[0] == "2,326,534.35"
+    # Verify the expected behavior against the test assertion.
+    assert result["Total Profit"].iloc[0] == "292,296.81"
 
 
 # Verify that negative money.
@@ -33,7 +35,8 @@ def test_negative_money():
 
     result = format_business_table(df)
 
-    assert result["Profit"].iloc[0] == "-$17,753.21"
+    # Verify the expected behavior against the test assertion.
+    assert result["Profit"].iloc[0] == "-17,753.21"
 
 
 # Verify that zero money.
@@ -46,7 +49,8 @@ def test_zero_money():
 
     result = format_business_table(df)
 
-    assert result["Sales"].iloc[0] == "$0.00"
+    # Verify the expected behavior against the test assertion.
+    assert result["Sales"].iloc[0] == "0.00"
 
 
 # Verify that percentage formatting.
@@ -180,7 +184,9 @@ def test_markdown_preserves_formatting():
     markdown = business_table_to_markdown(df)
 
     assert "2026" in markdown
-    assert "$292,296.81" in markdown
+    # Verify the expected behavior against the test assertion.
+    assert "292,296.81" in markdown
+    # Verify the expected behavior against the test assertion.
     assert "12.56%" in markdown
     assert "2,026" not in markdown
 
@@ -413,7 +419,8 @@ def test_average_sales_threshold_currency_format():
 
     result = format_business_table(df)
 
-    assert result["Average_Sales_Threshold"].iloc[0] == "$136,854.96"
+    # Verify the expected behavior against the test assertion.
+    assert result["Average_Sales_Threshold"].iloc[0] == "136,854.96"
 
 
 # Verify that short sales threshold alias currency format.
@@ -426,7 +433,8 @@ def test_short_sales_threshold_alias_currency_format():
 
     result = format_business_table(df)
 
-    assert result["Avg_Sales_Threshold"].iloc[0] == "$136,854.96"
+    # Verify the expected behavior against the test assertion.
+    assert result["Avg_Sales_Threshold"].iloc[0] == "136,854.96"
 
 
 # Verify that additional business currency columns.
@@ -443,11 +451,16 @@ def test_additional_business_currency_columns():
 
     result = format_business_table(df)
 
-    assert result["Average_Salary"].iloc[0] == "$100,000.00"
-    assert result["Total_Inventory_Value"].iloc[0] == "$13,430.00"
-    assert result["Net_Income"].iloc[0] == "$2,500.00"
-    assert result["Cost_Per_Conversion"].iloc[0] == "$6.25"
-    assert result["Advertising_Spend"].iloc[0] == "$500.00"
+    # Verify the expected behavior against the test assertion.
+    assert result["Average_Salary"].iloc[0] == "100,000.00"
+    # Verify the expected behavior against the test assertion.
+    assert result["Total_Inventory_Value"].iloc[0] == "13,430.00"
+    # Verify the expected behavior against the test assertion.
+    assert result["Net_Income"].iloc[0] == "2,500.00"
+    # Verify the expected behavior against the test assertion.
+    assert result["Cost_Per_Conversion"].iloc[0] == "6.25"
+    # Verify the expected behavior against the test assertion.
+    assert result["Advertising_Spend"].iloc[0] == "500.00"
 
 
 # Verify that additional business percentage columns.
@@ -497,10 +510,14 @@ def test_expanded_business_money_formatting():
 
     result = format_business_table(df)
 
-    assert result["Total_Net_Profit"].iloc[0] == "$2,000.00"
-    assert result["Generated_Revenue"].iloc[0] == "$4,500.00"
-    assert result["Customer_Acquisition_Cost"].iloc[0] == "$25.50"
-    assert result["Cost_Of_Goods_Sold"].iloc[0] == "$1,500.00"
+    # Verify the expected behavior against the test assertion.
+    assert result["Total_Net_Profit"].iloc[0] == "2,000.00"
+    # Verify the expected behavior against the test assertion.
+    assert result["Generated_Revenue"].iloc[0] == "4,500.00"
+    # Verify the expected behavior against the test assertion.
+    assert result["Customer_Acquisition_Cost"].iloc[0] == "25.50"
+    # Verify the expected behavior against the test assertion.
+    assert result["Cost_Of_Goods_Sold"].iloc[0] == "1,500.00"
 
 
 # Verify that roi and roas use different units.
@@ -632,7 +649,7 @@ def test_roi_and_roas_use_different_units():
         (
             "Total_Revenue",
             10000,
-            "$10,000.00",
+            "10,000.00",
         ),
     ],
 )
@@ -762,3 +779,44 @@ def test_currency_and_percentage_columns_together():
     assert result["Net_Profit_Margin_Pct"].iloc[0] == ("-6.25%")
 
     assert result["Excluded_Rows"].iloc[0] == "3"
+
+
+def test_readable_headers_preserve_acronyms():
+    # Verify that readable headers preserve acronyms behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    from app.table_formatter import clean_column_header
+
+    # Verify the expected behavior against the test assertion.
+    assert clean_column_header("hour_of_day") == "Hour of Day"
+    # Verify the expected behavior against the test assertion.
+    assert clean_column_header("marketing_roi") == "Marketing ROI"
+    # Verify the expected behavior against the test assertion.
+    assert clean_column_header("customer_id") == "Customer ID"
+
+
+def test_coverage_and_daily_rate_display():
+    # Verify that coverage and daily rate display behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    df = pd.DataFrame(
+        {
+            "Partial Observed Coverage": [True, False],
+            "Records per Observed Day": [9.772058823529411, 8.155963302752294],
+        }
+    )
+    result = format_business_table(df)
+    # Verify the expected behavior against the test assertion.
+    assert result.iloc[:, 0].tolist() == ["Partial", "No boundary gap flagged"]
+    # Verify the expected behavior against the test assertion.
+    assert result.iloc[:, 1].tolist() == ["9.77", "8.16"]
+
+
+def test_observed_day_rate_is_numeric_and_missing_safe():
+    # Verify that observed day rate is numeric and missing safe behaves as
+    # expected under the supplied test conditions and preserves the required
+    # application behavior.
+    column = "Records per Observed Day"
+    # Verify the expected behavior against the test assertion.
+    assert get_column_type(column) == "number"
+    result = business_table_to_markdown(pd.DataFrame({column: [9.772, None]}))
+    # Verify the expected behavior against the test assertion.
+    assert "9.77" in result and "—" in result

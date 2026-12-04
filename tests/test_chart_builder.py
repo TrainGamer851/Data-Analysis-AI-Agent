@@ -112,7 +112,10 @@ def test_incompatible_units_not_combined():
 
     figure = build_chart(table)
 
-    assert len(figure.data) == 1
+    # Verify the expected behavior against the test assertion.
+    assert len(figure.data) == 2
+    # Verify the expected behavior against the test assertion.
+    assert figure.data[1].yaxis == "y2"
 
 
 # Verify that years sorted chronologically.
@@ -243,7 +246,7 @@ def test_index_only_is_not_charted():
 @pytest.mark.parametrize(
     "column_type, expected",
     [
-        ("money", "USD"),
+        ("money", None),
         ("money:USD", "USD"),
         ("money:EUR", "EUR"),
         ("money:GBP", "GBP"),
@@ -387,9 +390,13 @@ def test_different_currencies_not_combined():
 
     figure = build_chart(table)
 
-    assert len(figure.data) == 1
+    # Verify the expected behavior against the test assertion.
+    assert len(figure.data) == 2
+    # Verify the expected behavior against the test assertion.
+    assert figure.data[1].yaxis == "y2"
 
-    assert figure.layout.yaxis.title.text == ("Amount (USD)")
+    # Verify the expected behavior against the test assertion.
+    assert figure.layout.yaxis.tickprefix == "$"
 
     assert list(figure.data[0].y) == [
         10000,
@@ -397,23 +404,13 @@ def test_different_currencies_not_combined():
     ]
 
 
-# Verify that legacy money chart unchanged.
-def test_legacy_money_chart_unchanged():
-    table = [
-        {"Region": "West", "Sales": 1000},
-        {"Region": "East", "Sales": 800},
-    ]
-
-    figure = build_chart(table)
-
-    assert figure.layout.yaxis.title.text == ("Amount (USD)")
-
-    assert figure.layout.yaxis.tickprefix == "$"
-
-    assert list(figure.data[0].customdata) == [
-        "$1,000.00",
-        "$800.00",
-    ]
+def test_unspecified_money_chart():
+    figure = build_chart(
+        [{"Region": "West", "Sales": 1000}, {"Region": "East", "Sales": 800}]
+    )
+    assert figure.layout.yaxis.title.text == "Sales"
+    assert not figure.layout.yaxis.tickprefix
+    assert "$" not in figure.data[0].hovertemplate
 
 
 # Verify that currency annual line chart.
@@ -477,9 +474,13 @@ def test_currency_and_percentage_not_combined():
 
     figure = build_chart(table)
 
-    assert len(figure.data) == 1
+    # Verify the expected behavior against the test assertion.
+    assert len(figure.data) == 2
+    # Verify the expected behavior against the test assertion.
+    assert figure.data[1].yaxis == "y2"
 
-    assert figure.layout.yaxis.title.text == ("Amount (EUR)")
+    # Verify the expected behavior against the test assertion.
+    assert figure.layout.yaxis.tickprefix == "€"
 
 
 # Verify that currency growth priority preserved.
@@ -798,3 +799,389 @@ def test_long_categories_numbered_metric_panels():
     assert figure.data[1].yaxis == "y2"
     assert figure.layout.meta["category_index"][0] == "Electronics | " + "A" * 40
     assert figure.layout.yaxis3.ticksuffix == "%"
+
+
+def test_unfamiliar_short_labels_separate_measures():
+    # Verify that unfamiliar short labels separate measures behaves as expected
+    # under the supplied test conditions and preserves the required application
+    # behavior.
+    table = [
+        {
+            "Team": "North",
+            "Ticket Count": 800,
+            "Mean Satisfaction": 4.2,
+            "Resolution Pct": 91,
+        },
+        {
+            "Team": "South",
+            "Ticket Count": 500,
+            "Mean Satisfaction": 3.8,
+            "Resolution Pct": 85,
+        },
+    ]
+    figure = build_chart(table)
+    # Verify the expected behavior against the test assertion.
+    assert len(figure.data) == 3
+    # Verify the expected behavior against the test assertion.
+    assert figure.data[1].yaxis == "y2"
+    # Verify the expected behavior against the test assertion.
+    assert figure.layout.yaxis3.ticksuffix == "%"
+    # Verify the expected behavior against the test assertion.
+    assert not figure.layout.meta.get("category_index")
+
+
+def test_calendar_weekday_order_and_explicit_ranking():
+    # Verify that calendar weekday order and explicit ranking behaves as expected
+    # under the supplied test conditions and preserves the required application
+    # behavior.
+    from app.temporal_order import order_temporal_table
+    import pandas as pd
+
+    df = pd.DataFrame({"Weekday": ["Tue", "Sun", "Mon"], "Revenue": [9, 2, 5]})
+    # Verify the expected behavior against the test assertion.
+    assert order_temporal_table(df)["Weekday"].tolist() == ["Mon", "Tue", "Sun"]
+    # Verify the expected behavior against the test assertion.
+    assert list(build_chart(df).data[0].x) == ["Mon", "Tue", "Sun"]
+    # Verify the expected behavior against the test assertion.
+    assert list(build_chart(df, question="Rank weekdays by revenue").data[0].x) == [
+        "Tue",
+        "Sun",
+        "Mon",
+    ]
+    # Verify the expected behavior against the test assertion.
+    assert df["Weekday"].tolist() == ["Tue", "Sun", "Mon"]
+
+
+def test_calendar_month_and_daypart_order():
+    # Verify that calendar month and daypart order behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    from app.temporal_order import order_temporal_table
+    import pandas as pd
+
+    for column, values, expected in [
+        ("Month", ["Dec", "Feb", "Jan"], ["Jan", "Feb", "Dec"]),
+        ("Year Month", ["2025-01", "2024-12"], ["2024-12", "2025-01"]),
+        (
+            "Time of Day",
+            ["Night", "Morning", "Afternoon"],
+            ["Morning", "Afternoon", "Night"],
+        ),
+        ("Hour of Day", [16, 6, 10], [6, 10, 16]),
+    ]:
+        # Verify the expected behavior against the test assertion.
+        assert (
+            order_temporal_table(pd.DataFrame({column: values}))[column].tolist()
+            == expected
+        )
+
+
+def test_daypart_dimension_with_three_metrics():
+    # Verify that daypart dimension with three metrics behaves as expected under
+    # the supplied test conditions and preserves the required application
+    # behavior.
+    figure = build_chart(
+        [
+            {
+                "Time of Day": "Night",
+                "Revenue": 40,
+                "Record Count": 2,
+                "Average Amount": 20,
+            },
+            {
+                "Time of Day": "Morning",
+                "Revenue": 30,
+                "Record Count": 3,
+                "Average Amount": 10,
+            },
+            {
+                "Time of Day": "Afternoon",
+                "Revenue": 35,
+                "Record Count": 5,
+                "Average Amount": 7,
+            },
+        ]
+    )
+    # Verify the expected behavior against the test assertion.
+    assert figure is not None
+    # Verify the expected behavior against the test assertion.
+    assert len(figure.data) == 3
+    # Verify the expected behavior against the test assertion.
+    assert list(figure.data[0].x) == ["Morning", "Afternoon", "Night"]
+    # Verify the expected behavior against the test assertion.
+    assert figure.layout.xaxis.showticklabels is False
+    # Verify the expected behavior against the test assertion.
+    assert figure.layout.xaxis3.showticklabels is True
+
+
+def test_dense_month_labels_thinned_without_dropping_points():
+    # Verify that dense month labels thinned without dropping points behaves as
+    # expected under the supplied test conditions and preserves the required
+    # application behavior.
+    figure = build_chart(
+        [{"Year Month": f"2025-{i:02d}", "Revenue": i} for i in range(1, 13)]
+    )
+    # Verify the expected behavior against the test assertion.
+    assert len(figure.data[0].x) == 12
+    # Verify the expected behavior against the test assertion.
+    assert len(figure.layout.xaxis.tickvals) <= 8
+
+
+def test_year_month_pair_chart():
+    # Verify that year month pair chart behaves as expected under the supplied
+    # test conditions and preserves the required application behavior.
+    figure = build_chart(
+        [
+            {"Year": 2025, "Month": 1, "Revenue": 20},
+            {"Year": 2024, "Month": 12, "Revenue": 10},
+        ]
+    )
+    # Verify the expected behavior against the test assertion.
+    assert figure is not None
+    # Verify the expected behavior against the test assertion.
+    assert list(figure.data[0].x) == ["2024-12", "2025-01"]
+    # Verify the expected behavior against the test assertion.
+    assert list(figure.data[0].y) == [10, 20]
+
+
+def test_crowded_medium_labels_have_index():
+    # Verify that crowded medium labels have index behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    labels = ["Department " + str(i) for i in range(8)]
+    figure = build_chart(
+        [{"Team": label, "Revenue": i} for i, label in enumerate(labels)]
+    )
+    # Verify the expected behavior against the test assertion.
+    assert figure.layout.meta["category_index"] == labels
+
+
+def test_numbered_moderate_labels_readable_in_static_chart():
+    # Verify that numbered moderate labels readable in static chart behaves as
+    # expected under the supplied test conditions and preserves the required
+    # application behavior.
+    labels = ["Department " + str(i) for i in range(8)]
+    figure = build_chart(
+        [{"Team": label, "Revenue": i} for i, label in enumerate(labels)]
+    )
+    # Verify the expected behavior against the test assertion.
+    assert figure.data[0].textposition == "none"
+    # Verify the expected behavior against the test assertion.
+    assert "Department" in figure.layout.xaxis.ticktext[0]
+    # Verify the expected behavior against the test assertion.
+    assert figure.layout.meta["category_index"] == labels
+
+
+def test_requested_margin_prioritized_over_order_count():
+    # Verify that requested margin prioritized over order count behaves as
+    # expected under the supplied test conditions and preserves the required
+    # application behavior.
+    figure = build_chart(
+        [
+            {
+                "Region": "East",
+                "Total Revenue USD": 100,
+                "Total Net Profit USD": 20,
+                "Order Count": 5,
+                "Net Profit Margin %": 20,
+            },
+            {
+                "Region": "West",
+                "Total Revenue USD": 200,
+                "Total Net Profit USD": 40,
+                "Order Count": 10,
+                "Net Profit Margin %": 20,
+            },
+        ],
+        "Compare regions by total revenue, total net profit, and net profit margin.",
+    )
+    # Verify the expected behavior against the test assertion.
+    assert any("Margin" in trace.name for trace in figure.data)
+    # Verify the expected behavior against the test assertion.
+    assert not any("Order Count" in trace.name for trace in figure.data)
+
+
+def test_requested_average_discount_alias():
+    # Verify that requested average discount alias behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    figure = build_chart(
+        [
+            {
+                "Product Type": x,
+                "Total Revenue USD": 100,
+                "Total Net Profit USD": 20,
+                "Avg Discount %": 10,
+                "Net Profit Margin %": 20,
+            }
+            for x in ["A", "B"]
+        ],
+        "Compare product categories by total revenue, average discount percentage, and net profit margin.",
+    )
+    # Verify the expected behavior against the test assertion.
+    assert any("discount" in t.name.lower() for t in figure.data)
+    # Verify the expected behavior against the test assertion.
+    assert not any("net profit usd" in t.name.lower() for t in figure.data)
+
+
+def test_exported_long_category_index():
+    # Verify that exported long category index behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    labels = ["Department " + "A" * 40, "Department " + "B" * 40]
+    figure = build_chart(
+        [{"Team": label, "Revenue": i} for i, label in enumerate(labels)]
+    )
+    index = next(a for a in figure.layout.annotations if "Category index" in a.text)
+    # Verify the expected behavior against the test assertion.
+    assert labels[0] in index.text
+    # Verify the expected behavior against the test assertion.
+    assert labels[1] in index.text
+    # Verify the expected behavior against the test assertion.
+    assert figure.layout.margin.b > 65
+
+
+def test_month_string_dimension_is_temporal():
+    # Verify that month string dimension is temporal behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    fig = build_chart(
+        [
+            {"Year Month Str": "2024-01", "Revenue": 100},
+            {"Year Month Str": "2024-02", "Revenue": 200},
+        ],
+        "Monthly revenue trend",
+    )
+    # Verify the expected behavior against the test assertion.
+    assert fig.data[0].type == "scatter"
+    # Verify the expected behavior against the test assertion.
+    assert list(fig.data[0].x) == ["2024-01", "2024-02"]
+
+
+def test_question_chart_crowded_labels_horizontal():
+    # Verify that question chart crowded labels horizontal behaves as expected
+    # under the supplied test conditions and preserves the required application
+    # behavior.
+    labels = ["Department " + str(i) for i in range(8)]
+    fig = build_chart(
+        [
+            {"Team": x, "Revenue (currency unspecified)": i}
+            for i, x in enumerate(labels)
+        ],
+        "Compare revenue by team",
+    )
+    # Verify the expected behavior against the test assertion.
+    assert fig.data[0].orientation == "h"
+    # Verify the expected behavior against the test assertion.
+    assert list(fig.data[0].y) == labels
+    # Verify the expected behavior against the test assertion.
+    assert list(fig.data[0].x) == list(range(8))
+    # Verify the expected behavior against the test assertion.
+    assert fig.layout.xaxis.tickprefix == ""
+    # Verify the expected behavior against the test assertion.
+    assert not fig.layout.meta.get("category_index")
+
+
+def test_partial_month_chart_sorted_and_marked():
+    # Verify that partial month chart sorted and marked behaves as expected under
+    # the supplied test conditions and preserves the required application
+    # behavior.
+    fig = build_chart(
+        [
+            {"Year Month": "2025-03", "Revenue": 10, "Partial Observed Coverage": True},
+            {
+                "Year Month": "2025-02",
+                "Revenue": 20,
+                "Partial Observed Coverage": False,
+            },
+        ],
+        "Monthly revenue trend",
+    )
+    # Verify the expected behavior against the test assertion.
+    assert list(fig.data[0].x) == ["2025-02", "2025-03"]
+    # Verify the expected behavior against the test assertion.
+    assert len(fig.data) == 1
+    # Verify the expected behavior against the test assertion.
+    assert any(s.x0 == "2025-03" for s in fig.layout.shapes)
+    # Verify the expected behavior against the test assertion.
+    assert any("Partial observed coverage" in a.text for a in fig.layout.annotations)
+
+
+def test_month_string_unsorted():
+    # Verify that month string unsorted behaves as expected under the supplied
+    # test conditions and preserves the required application behavior.
+    fig = build_chart(
+        [
+            {"Year Month Str": "2025-02", "Revenue": 2},
+            {"Year Month Str": "2025-01", "Revenue": 1},
+        ],
+        "Monthly trend",
+    )
+    # Verify the expected behavior against the test assertion.
+    assert list(fig.data[0].x) == ["2025-01", "2025-02"]
+
+
+def test_explicit_four_metrics_preserved():
+    # Verify that explicit four metrics preserved behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    table = [
+        {
+            "Period Type": p,
+            "Total Revenue": 100,
+            "Avg Daily Revenue": 20,
+            "Avg Revenue per Record": 5,
+            "Record Count": 20,
+        }
+        for p in ("Weekday", "Weekend")
+    ]
+    fig = build_chart(
+        table,
+        "Compare revenue, average daily revenue, average revenue per record, and record counts",
+    )
+    # Verify the expected behavior against the test assertion.
+    assert len(fig.data) == 4
+
+
+def test_profitability_prioritized_over_count():
+    # Verify that profitability prioritized over count behaves as expected under
+    # the supplied test conditions and preserves the required application
+    # behavior.
+    table = [
+        {
+            "Product Type": p,
+            "Total Revenue USD": 100,
+            "Record Count": 20,
+            "Revenue Contribution %": 50,
+            "Net Profit Margin %": 20,
+        }
+        for p in ("A", "B")
+    ]
+    fig = build_chart(
+        table,
+        "Identify highest revenue category, contribution to total revenue and compare profitability",
+    )
+    # Verify the expected behavior against the test assertion.
+    assert any("Margin" in trace.name for trace in fig.data)
+    # Verify the expected behavior against the test assertion.
+    assert not any(trace.name == "Record Count" for trace in fig.data)
+
+
+def test_weekday_requested_metrics_exclude_observed_days():
+    # Verify that weekday requested metrics exclude observed days behaves as
+    # expected under the supplied test conditions and preserves the required
+    # application behavior.
+    table = [
+        {
+            "Period Type": p,
+            "Total Revenue (currency unspecified)": 100,
+            "Record Count": 20,
+            "Observed Days": 2,
+            "Avg Revenue per Record (currency unspecified)": 5,
+            "Avg Daily Revenue (currency unspecified)": 50,
+            "Records per Observed Day": 10,
+        }
+        for p in ("Weekday", "Weekend")
+    ]
+    fig = build_chart(
+        table,
+        "Compare total revenue, daily revenue, revenue per record, total record counts and records per observed day.",
+    )
+    # Verify the expected behavior against the test assertion.
+    assert len(fig.data) == 5
+    # Verify the expected behavior against the test assertion.
+    assert not any(trace.name == "Observed Days" for trace in fig.data)

@@ -167,6 +167,9 @@ def get_column_type(column):
 
     name = normalize_column(column)
 
+    if re.search(r"\bper (?:observed )?(?:day|week|month|year|quarter)$", name):
+        return "number"
+
     # Treat date parts, IDs, and postal codes as identifiers so they are not formatted as measurements.
     if (
         name in {"year", "month", "day", "quarter"}
@@ -214,7 +217,7 @@ def get_column_type(column):
         return "money"
 
     # Use count formatting for known quantity and record-count fields.
-    if name in COUNT_COLUMNS:
+    if name in COUNT_COLUMNS or name.endswith((" count", " record count")):
         return "count"
 
     return "number"
@@ -262,10 +265,7 @@ def format_value(value, column_type):
 
     # Retain the application's legacy USD display for monetary columns without a stated unit.
     if column_type == "money":
-        return format_currency(
-            value,
-            "USD",
-        )
+        return f"{value:,.2f}"
 
     # Display percentage metrics with a percent sign and two decimal places.
     if column_type == "percentage":
@@ -326,6 +326,20 @@ def format_business_table(df):
                 f"Explicit currency detected: {currency} | " f"Column: {column}",
             )
 
+        # coverage' before applying this branch.
+        if normalize_column(column) == "partial observed coverage":
+            formatted[column] = formatted[column].map(
+                lambda v: (
+                    "—"
+                    if pd.isna(v)
+                    else (
+                        "Partial"
+                        if v == True
+                        else "No boundary gap flagged" if v == False else str(v)
+                    )
+                )
+            )
+            continue
         formatted[column] = formatted[column].map(
             lambda value: format_value(
                 value,
@@ -353,7 +367,42 @@ def clean_column_header(column):
 
     name = re.sub(r"\s+", " ", name).strip()
 
-    return name
+    acronyms = {
+        "id",
+        "roi",
+        "roas",
+        "kpi",
+        "sku",
+        "usd",
+        "eur",
+        "gbp",
+        "inr",
+        "cad",
+        "aud",
+        "jpy",
+        "cny",
+        "gdp",
+        "cogs",
+        "cac",
+        "ctr",
+    }
+    words = name.split()
+    return " ".join(
+        (
+            word.upper()
+            if word.lower() in acronyms
+            else (
+                word
+                if word in {"MoM", "YoY", "QoQ"}
+                else (
+                    word.lower()
+                    if i and word.lower() in {"of", "per", "and", "by", "to", "in"}
+                    else word[:1].upper() + word[1:]
+                )
+            )
+        )
+        for i, word in enumerate(words)
+    )
 
 
 # Format dataframe values, escape Markdown-sensitive text, and render a display-ready table.
@@ -362,6 +411,7 @@ def business_table_to_markdown(df):
     # Collapse cell whitespace and escape Markdown characters so values cannot alter table layout.
     def escape_cell(value):
         text = " ".join(str(value).split())
+        text = re.sub(r"\s*\|\s*", " | ", text)
 
         return re.sub(
             r"([\\`*_{}\[\]()<>#+!|~])",

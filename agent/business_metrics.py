@@ -193,7 +193,8 @@ def profitability_recommendations(data):
                 f"{worst} generated {money(loss)} in profit. "
                 "Review pricing, discounts, and product costs "
                 "before deciding whether to reduce or "
-                "restructure this product offering."
+                "restructure this product offering. Track contribution profit and "
+                "sales volume against the current baseline in a limited trial."
             )
 
     # Recommendation 2: Improve category profitability.
@@ -219,7 +220,8 @@ def profitability_recommendations(data):
                     f"{percentage(margins[strongest])} "
                     f"for {strongest}. "
                     "Investigate differences in pricing, "
-                    "product mix, and costs."
+                    "product mix, and costs. Compare aggregate margin and profit "
+                    "before and after a controlled pricing or cost pilot."
                 )
 
     # Recommendation 3: Improve regional profitability.
@@ -246,7 +248,8 @@ def profitability_recommendations(data):
                     f"for {strongest}. "
                     "Investigate regional pricing, costs, "
                     "and sales mix before applying practices "
-                    "from higher-margin regions."
+                    "from higher-margin regions. Track regional profit and margin "
+                    "against comparable periods before expanding changes."
                 )
 
     # Let the general-purpose agent handle datasets that cannot support three recommendations through this path.

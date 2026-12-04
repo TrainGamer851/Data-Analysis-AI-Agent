@@ -447,8 +447,11 @@ def test_analysis_with_chart():
     assert "Supporting Data" not in answer
     assert "Technology" in answer
     assert "Furniture" in answer
-    assert "$1,000.00" in answer
-    assert "$200.00" in answer
+    # Verify the expected behavior against the test assertion.
+    assert "1,000.00" in answer
+    # Verify the expected behavior against the test assertion.
+    assert "200.00" in answer
+    # Verify the expected behavior against the test assertion.
     assert figure is not None
     assert figure.data[0].type == "bar"
 
@@ -505,8 +508,11 @@ def test_chart_failure_preserves_answer():
     assert "Supporting Data" not in answer
     assert "Technology" in answer
     assert "Furniture" in answer
-    assert "$1,000.00" in answer
-    assert "$200.00" in answer
+    # Verify the expected behavior against the test assertion.
+    assert "1,000.00" in answer
+    # Verify the expected behavior against the test assertion.
+    assert "200.00" in answer
+    # Verify the expected behavior against the test assertion.
     assert figure is None
 
 
@@ -601,3 +607,91 @@ def test_cancelled_turn_not_sent_as_context():
         )
 
     assert mock_analysis.call_args.kwargs["context"] == []
+
+
+def test_chart_updates_preserve_previous_chart_without_new_figure():
+    # Verify that chart updates preserve previous chart without new figure behaves
+    # as expected under the supplied test conditions and preserves the required
+    # application behavior.
+    # Verify the expected behavior against the test assertion.
+    assert frontend.chart_updates(None, "New question") == (
+        frontend.gr.skip(),
+        frontend.gr.skip(),
+    )
+
+
+def test_chart_updates_keep_prompt_outside_figure():
+    # Verify that chart updates keep prompt outside figure behaves as expected
+    # under the supplied test conditions and preserves the required application
+    # behavior.
+    import plotly.graph_objects as go
+
+    figure = go.Figure(go.Bar(x=["A"], y=[1]))
+    before = figure.to_json()
+    plot, label = frontend.chart_updates(figure, "Compare categories")
+    # Verify the expected behavior against the test assertion.
+    assert plot["value"] is figure
+    # Verify the expected behavior against the test assertion.
+    assert label["value"] == "Compare categories"
+    # Verify the expected behavior against the test assertion.
+    assert figure.to_json() == before
+
+
+def test_chart_reset_clears_figure_and_question():
+    # Verify that chart reset clears figure and question behaves as expected under
+    # the supplied test conditions and preserves the required application
+    # behavior.
+    plot, label = frontend.clear_chart()
+    # Verify the expected behavior against the test assertion.
+    assert plot["value"] is None and not plot["visible"]
+    # Verify the expected behavior against the test assertion.
+    assert label["value"] == "" and not label["visible"]
+
+
+def test_chart_history_navigation_and_reset():
+    # Verify that chart history navigation and reset behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    import plotly.graph_objects as go
+
+    first = go.Figure(go.Bar(x=["A"], y=[1]))
+    second = go.Figure(go.Bar(x=["B"], y=[2]))
+    state = ([(first, "First"), (second, "Second")], 1)
+    result = frontend.navigate_charts(state, -1)
+    # Verify the expected behavior against the test assertion.
+    assert result[0]["value"] is first
+    # Verify the expected behavior against the test assertion.
+    assert result[1]["value"] == "First"
+    # Verify the expected behavior against the test assertion.
+    assert result[3]["value"] == "1 / 2"
+    # Verify the expected behavior against the test assertion.
+    assert frontend.navigate_charts(result[2], 1)[1]["value"] == "Second"
+    # Verify the expected behavior against the test assertion.
+    assert frontend.navigate_charts(None)[2] == ([], -1)
+
+
+def test_chart_history_appends_only_once():
+    # Verify that chart history appends only once behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    import plotly.graph_objects as go
+
+    figure = go.Figure(go.Bar(x=["A"], y=[1]))
+    # Manage the resources required for the following operations.
+    with patch.object(
+        frontend, "analyze_question_with_chart", return_value=("Answer", figure)
+    ):
+        updates = list(
+            frontend.send_with_chart_history(
+                "Compare",
+                [],
+                "orders.csv",
+                ([], -1),
+                SimpleNamespace(session_hash="chart-history-test"),
+            )
+        )
+    entries, index = updates[-1][9]
+    # Verify the expected behavior against the test assertion.
+    assert len(entries) == 1
+    # Verify the expected behavior against the test assertion.
+    assert index == 0
+    # Verify the expected behavior against the test assertion.
+    assert entries[0][1] == "Compare"

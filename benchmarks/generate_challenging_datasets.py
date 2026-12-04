@@ -352,9 +352,40 @@ def main():
     generate_unfamiliar_schema()
     generate_large_business_dataset()
 
+    save_dataset(
+        "marketing.csv",
+        {
+            "Campaign": ["Search", "Social", "Email"],
+            "Advertising_Spend": [1000, 2000, 500],
+            "Generated_Revenue": [3000, 4000, 2000],
+            "Impressions": [20000, 40000, 5000],
+            "Conversions": [60, 80, 40],
+        },
+    )
+    save_dataset(
+        "inventory.csv",
+        {
+            "SKU": ["A", "B", "C"],
+            "Stock_On_Hand": [10, 20, 5],
+            "Reorder_Level": [12, 10, 8],
+            "Unit_Cost": [4, 8, 20],
+        },
+    )
+    save_dataset(
+        "hr.csv",
+        {
+            "Employee_ID": ["E1", "E2", "E3", "E4"],
+            "Department": ["Sales", "Sales", "IT", "IT"],
+            "Salary": [50000, 60000, 80000, 90000],
+        },
+    )
+    save_dataset(
+        "inventory_duplicates.csv",
+        {"SKU": ["A", "A", "B"], "Stock_On_Hand": [10, 10, 20], "Unit_Cost": [4, 4, 8]},
+    )
     elapsed = perf_counter() - timer
 
-    print("[BENCHMARK] All 9 challenging " "datasets generated")
+    print("[BENCHMARK] All 13 challenging datasets generated")
 
     print(f"[BENCHMARK] Output directory: " f"{OUTPUT_DIR}")
 

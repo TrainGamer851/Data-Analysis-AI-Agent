@@ -19,6 +19,10 @@ def catalog_report(df, question):
     if not required.issubset(df.columns):
         return None
     q = question.lower()
+    if re.search(r"\bcorrelations?\b", q) or re.search(
+        r"\b(?:compare|identify)\b.*\b(?:main|top.level) (?:product )?categories\b", q
+    ):
+        return None
     quality = "data quality" in q
     executive = "executive summary" in q
     pricing = bool(re.search(r"\brecommend\w*\b", q)) and bool(
@@ -40,18 +44,14 @@ def catalog_report(df, question):
         "rating_count",
     ):
         raw = df[name]
-        text = raw.astype("string").str.strip()
+        from agent.compound_analysis import parse_numbers
+
+        text = raw
         if name in ("actual_price", "discounted_price"):
-            text = text.str.replace(r"^₹\s*", "", regex=True).str.replace(
-                ",", "", regex=False
+            text = (
+                raw.astype("string").str.strip().str.replace(r"^₹\s*", "", regex=True)
             )
-        elif name == "discount_percentage":
-            text = text.str.replace(r"%$", "", regex=True)
-        elif name == "rating_count":
-            text = text.str.replace(",", "", regex=False)
-        values = pd.to_numeric(text, errors="coerce").replace(
-            [float("inf"), -float("inf")], float("nan")
-        )
+        values = parse_numbers(text, percent=name == "discount_percentage")
         invalid[name] = int((raw.notna() & values.isna()).sum())
         numeric[name] = values
     n = len(df)
@@ -90,7 +90,7 @@ def catalog_report(df, question):
         answer = (
             f"**Quantitative findings**\n\nThe average rating is {ratings.mean():.2f} across {len(ratings):,} valid records. "
             f"{low:,} records ({100*low/len(ratings):.2f}% of valid ratings) have ratings below 3.0. "
-            f"{n-len(ratings):,} records were excluded from rating calculations.\n\n"
+            f"{n-len(ratings):,} {'record was' if n-len(ratings) == 1 else 'records were'} excluded from rating calculations.\n\n"
             f"**Qualitative observations**\n\nReview text contains terms related to {observations}. "
             "Investigate these themes in the original reviews, prioritizing low-rated listings. "
             "Keyword matches may overlap and can occur in positive reviews; they are not counts of individual complaints or dissatisfied customers."

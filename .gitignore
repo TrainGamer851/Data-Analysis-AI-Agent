@@ -1,11 +1,13 @@
 __pycache__/
 *.py[cod]
 .env
-.env.example
 .DS_Store
 .venv/
 .venv-1/
 .venv-2/
+.venv-3/
+.venv-4/
+.venv-release/
 .pytest_cache/
 agent.zip
 graphify-out
@@ -14,3 +16,18 @@ graphify-out
 venv/
 .vscode/
 *.egg-info/
+*.zip
+data/
+requirements-dev.txt
+chart_test.png
+# Local data and generated outputs
+benchmark_results*/
+evaluation/results/
+*.tar.gz
+*.log
+
+# Local chart export smoke test
+/chart_test.png
+
+# Generated evaluation results
+evaluation/results/benchmark_results_*.json

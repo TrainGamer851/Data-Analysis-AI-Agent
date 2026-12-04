@@ -101,8 +101,11 @@ MAX_ATTEMPTS = 3  # model calls (first try + retries) before giving up
 AGENT_TIME_LIMIT_SECONDS = 120  # total time of agent loop
 MAX_CONCURRENT_RUNS = 2  # analyses running at the same time
 MAX_QUESTION_CHARS = 1000
-MAX_CSV_MB = 50
-MAX_CSV_ROWS = 100_000
+MAX_CSV_MB = int(os.getenv("MAX_CSV_MB", "100"))
+MAX_CSV_ROWS = int(os.getenv("MAX_CSV_ROWS", "1000000"))
+MAX_CSV_MEMORY_MB = int(os.getenv("MAX_CSV_MEMORY_MB", "512"))
+if min(MAX_CSV_MB, MAX_CSV_ROWS, MAX_CSV_MEMORY_MB) <= 0:
+    raise ValueError("CSV capacity limits must be positive integers.")
 MAX_COLUMNS = 200
 MAX_COLUMN_NAME_CHARS = 100
 MAX_CODE_CHARS = 20_000  # longest code model may send
@@ -224,6 +227,9 @@ def check_dataframe(df):
     if df.shape[1] > MAX_COLUMNS:
         return f"The CSV file has more than {MAX_COLUMNS} columns."
 
+    if df.memory_usage(index=True, deep=True).sum() > MAX_CSV_MEMORY_MB * 1024**2:
+        return f"The CSV dataset exceeds the {MAX_CSV_MEMORY_MB} MB in-memory limit."
+
     # Column Names that are very long/contain line breaks/control characters are refused.
     for column in df.columns:
         name = str(column)
@@ -246,7 +252,7 @@ def load_csv(path):
     try:
         return pd.read_csv(path, nrows=MAX_CSV_ROWS + 1)
     except UnicodeDecodeError:
-        return pd.read_csv(path, encoding="latin-1", nrows=MAX_CSV_ROWS + 1)
+        return pd.read_csv(path, encoding="cp1252", nrows=MAX_CSV_ROWS + 1)
 
 
 # ENVIRONMENT ADAPTER
@@ -653,11 +659,89 @@ def run_analysis(
     try:
         # Run the recommendation analysis when `explain`.
         if explain:
+            from agent.derived_metrics import try_derived_metrics
+
+            derived = try_derived_metrics(df, question, context)
+            if derived is not None:
+                return derived
+
+            if re.search(
+                r"across the entire dataset|ignoring previous filters", question, re.I
+            ):
+                context = []
+
             from agent.catalog_quality import catalog_guard
 
             guarded = catalog_guard(df, question)
             if guarded is not None:
                 return guarded
+
+            from agent.comparison_reports import try_financial_comparison
+
+            financial_comparison = try_financial_comparison(df, question)
+            if financial_comparison is not None:
+                debug_log("TASKS", "Completed aggregate financial comparison")
+                return financial_comparison
+
+            from agent.task_pipeline import try_task_pipeline
+
+            multi_stats = try_task_pipeline(df, question)
+            if multi_stats is not None:
+                return multi_stats
+
+            from agent.compound_analysis import try_compound_analysis
+
+            compound = try_compound_analysis(df, question)
+            if compound is not None:
+                debug_log("TASKS", "Completed compound evidence report")
+                return compound
+
+            from agent.verified_analysis import try_verified_analysis
+
+            verified = try_verified_analysis(df, question)
+            if verified is not None:
+                return verified
+
+            from agent.analytical_tasks import try_analytical_tasks
+
+            planned = try_analytical_tasks(df, question)
+            if planned is not None:
+                debug_log("TASKS", "Completed reusable analytical operation")
+                return planned
+
+            from agent.evidence_report import try_evidence_report
+
+            evidence_report = try_evidence_report(df, question)
+            if evidence_report is not None:
+                debug_log(
+                    "TASKS", "Completed supported compound report deterministically"
+                )
+                return evidence_report
+
+            from agent.grouped_ratio import try_grouped_ratio
+
+            ratio_result = try_grouped_ratio(df, question)
+            if ratio_result is not None:
+                return ratio_result
+
+            from agent.grouped_analysis import try_grouped_analysis
+
+            grouped = try_grouped_analysis(df, question)
+            if grouped is not None:
+                return grouped
+
+            from agent.comparison_reports import try_comparison_reports
+
+            comparison = try_comparison_reports(df, question)
+            if comparison is not None:
+                debug_log("TASKS", "Completed validated comparison report")
+                return comparison
+
+            from agent.catalog_report import catalog_report
+
+            report = catalog_report(df, question)
+            if report is not None:
+                return report
 
             from agent.recommendations import try_recommendation
 
@@ -796,12 +880,43 @@ def run_analysis(
             "Selected general AI agent",
         )
 
-        return run_agent(
-            df,
-            question,
-            explain,
-            context=context,
-        )
+        external = None
+        analysis_question = question
+        if explain:
+            from agent.research import economic_context
+
+            external = economic_context(question)
+            if external:
+                observations = [
+                    line
+                    for line in external.splitlines()
+                    if line.startswith(
+                        (
+                            "Consumer price inflation,",
+                            "Real GDP growth,",
+                            "Unemployment,",
+                        )
+                    )
+                ]
+                if observations:
+                    analysis_question += (
+                        "\nVerified external national observations (World Bank): "
+                        + " ".join(observations)
+                        + " Use these as conditional context; calculate dataset evidence separately."
+                    )
+                    debug_log(
+                        "RESEARCH", "Public economic context retrieved before analysis"
+                    )
+        response = run_agent(df, analysis_question, explain, context=context)
+        if external and response.get("error"):
+            response["error"] += "\n\n" + external
+        elif external:
+            response["answer"] += (
+                "\n\n"
+                + external
+                + "\n\nVerify geography and reporting period before applying national indicators."
+            )
+        return response
 
     finally:
         _SLOTS.release()
@@ -1073,6 +1188,24 @@ def run_agent(df, question, explain, context=None):
         "Preparing calculated result for presentation",
     )
 
+    # Independently check supported explicit scalar requests before presenting model output.
+    from agent.calculation_library import (
+        validate_fallback_scalar,
+        validate_fallback_grouped,
+        validate_fallback_extended,
+    )
+
+    mismatch = (
+        validate_fallback_scalar(df, question, last["result"])
+        or validate_fallback_grouped(df, question, last["result"])
+        or validate_fallback_extended(df, question, last["result"])
+    )
+    if mismatch:
+        debug_log(
+            "RESULT INTEGRITY", "Independent calculation validation rejected the result"
+        )
+        return error_response(mismatch)
+
     plain_answer = describe_plainly(last)
 
     result_value = last["result"]
@@ -1099,7 +1232,7 @@ def run_agent(df, question, explain, context=None):
             r"\b(recommend\w*|suggest\w*|"
             r"forecast\w*|predict\w*|why|"
             r"strateg\w*|advice|should|"
-            r"explain\w*|interpret\w*|"
+            r"explain\w*|interpret\w*|summary|summariz\w*|"
             r"implication\w*|insight\w*|"
             r"cause\w*|reason\w*|"
             r"evaluat\w*|assess\w*)\b",
@@ -1107,10 +1240,30 @@ def run_agent(df, question, explain, context=None):
         )
     )
 
+    from agent.response_completion import requested_deliverables, evidence_fallback
+
+    deliverables = requested_deliverables(question)
+    needs_extended_interpretation = needs_extended_interpretation or bool(deliverables)
+    if deliverables:
+        debug_log("TASKS", "Requested deliverables: " + ", ".join(deliverables))
+
     debug_log(
         "EXPLANATION ROUTER",
         f"Extended interpretation requested: " f"{needs_extended_interpretation}",
     )
+
+    if (
+        explain
+        and needs_extended_interpretation
+        and isinstance(result_value, dict)
+        and any(isinstance(v, (dict, list)) for v in result_value.values())
+    ):
+        from agent.result_formatter import structured_evidence_paragraphs
+
+        plain_answer = structured_evidence_paragraphs(result_value)[:MAX_ANSWER_CHARS]
+        debug_log(
+            "RESULT FORMAT", "Prepared paragraph-style structured evidence fallback"
+        )
 
     numeric_summary = None
     statistical_summary = None
@@ -1346,8 +1499,12 @@ def run_agent(df, question, explain, context=None):
     direct_result = (
         direct_numeric_result
         or financial_summary is not None
-        or structured_table is not None
-        or (result_type == "object" and isinstance(result_value, list))
+        or (structured_table is not None and not needs_extended_interpretation)
+        or (
+            result_type == "object"
+            and isinstance(result_value, list)
+            and not needs_extended_interpretation
+        )
         or result_value is None
         or (isinstance(result_value, dict) and not result_value)
     )
@@ -1388,6 +1545,14 @@ def run_agent(df, question, explain, context=None):
     )
 
     table = result_value if result_type == "table" else structured_table
+
+    # before applying this branch.
+    if should_explain and deliverables and answer == plain_answer:
+        answer = evidence_fallback(question, table, plain_answer)
+        debug_log(
+            "TASKS",
+            "Explanation incomplete; retained evidence and disclosed missing deliverables",
+        )
 
     debug_log(
         "RESULT FORMAT",
@@ -1528,7 +1693,9 @@ def describe_plainly(last):
             "truncating displayed answer",
         )
 
-        text = text[:MAX_ANSWER_CHARS] + "\n...[answer truncated]"
+        from agent.response_completion import bounded_answer
+
+        text = bounded_answer(text, MAX_ANSWER_CHARS)
 
     debug_log(
         "RESULT FORMAT",
@@ -1624,7 +1791,9 @@ def explain_result(
         return plain_answer
     # Update `text` when `len(text) > MAX_ANSWER_CHARS`.
     if len(text) > MAX_ANSWER_CHARS:
-        text = text[:MAX_ANSWER_CHARS] + "\n...[answer truncated]"
+        from agent.response_completion import bounded_answer
+
+        text = bounded_answer(text, MAX_ANSWER_CHARS)
 
     debug_log(
         "EXPLANATION",

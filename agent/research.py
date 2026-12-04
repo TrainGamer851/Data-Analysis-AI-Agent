@@ -162,3 +162,31 @@ def try_research(question):
     finally:
         timer.finish("Research finished")
     return {"answer": answer, "table": None, "error": None}
+
+
+def economic_context(question):
+    # Only explicit economic context with a supported country; no raw data sent
+    # using the supplied inputs and returning the appropriate result for the
+    # calling code.
+    if not re.search(
+        r"\b(economic conditions|market conditions|inflation|gdp growth|unemployment)\b",
+        question,
+        re.I,
+    ):
+        return None
+    countries = [
+        code
+        for code, name in COUNTRIES.items()
+        if re.search(r"\b" + re.escape(name) + r"\b", question, re.I)
+        or (code == "US" and re.search(r"\b(?:US|USA|U\.S\.A?\.?)\b", question))
+    ]
+    if len(countries) != 1:
+        return "External context was not retrieved: specify one supported country."
+    indicators = [name for name in INDICATORS if name in question.lower()] or [
+        "inflation",
+        "gdp growth",
+    ]
+    return "\n\n".join(
+        try_research(f"Research {indicator} for {countries[0]}")["answer"]
+        for indicator in indicators[:2]
+    )

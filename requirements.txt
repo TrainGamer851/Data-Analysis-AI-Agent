@@ -23,3 +23,7 @@ pytest >= 8.0
 # Miscellaneous utilities
 tabulate>=0.9
 plotly>=6.0,<7
+black==26.10.1
+pyarrow>=16
+scipy>=1.13
+kaleido>=1,<2

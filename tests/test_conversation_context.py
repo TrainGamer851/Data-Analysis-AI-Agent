@@ -54,8 +54,7 @@ def test_incomplete_question_excluded():
 def test_context_turn_limit():
     history = []
 
-    # Process each `number` from `range(10)`.
-    for number in range(10):
+    for number in range(MAX_CONTEXT_TURNS + 7):
         history.extend(
             make_turn(
                 f"Question {number}",
@@ -67,7 +66,8 @@ def test_context_turn_limit():
 
     assert len(context) == MAX_CONTEXT_TURNS * 2
     assert context[0]["content"] == "Question 7"
-    assert context[-1]["content"] == "Answer 9"
+    # Verify the expected behavior against the test assertion.
+    assert context[-1]["content"] == f"Answer {MAX_CONTEXT_TURNS + 6}"
 
 
 # Verify that cancelled analysis excluded.

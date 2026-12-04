@@ -134,22 +134,22 @@ def test_unsupported_currency():
         (
             "Total_Net_Profit",
             4250.0,
-            "$4,250.00",
+            "4,250.00",
         ),
         (
             "Gross_Profit",
             5000,
-            "$5,000.00",
+            "5,000.00",
         ),
         (
             "Operating_Expenses",
             2500,
-            "$2,500.00",
+            "2,500.00",
         ),
         (
             "Total_Revenue",
             10000,
-            "$10,000.00",
+            "10,000.00",
         ),
         (
             "Excluded_Rows",

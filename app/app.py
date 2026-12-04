@@ -4,7 +4,12 @@ import threading
 from agent.debug_logger import debug_log, DebugTimer
 
 from pathlib import Path
-from agent.agent_runner import run_analysis
+from agent.agent_runner import (
+    run_analysis,
+    check_csv_file,
+    check_dataframe,
+    load_csv as read_analysis_csv,
+)
 from agent.analysis_controller import (
     AnalysisJob,
     run_controlled_analysis,
@@ -12,6 +17,7 @@ from agent.analysis_controller import (
 )
 from app.table_formatter import business_table_to_markdown
 from app.chart_builder import build_chart
+from app.temporal_order import order_temporal_table
 from agent.conversation_context import (
     build_conversation_context,
 )
@@ -28,6 +34,23 @@ business_theme = gr.themes.Soft(
 )
 
 business_css = """
+#chart-navigation { align-items: center !important; }
+#chart-previous, #chart-next, #chart-position {
+    height: 48px !important;
+    min-height: 48px !important;
+    box-sizing: border-box !important;
+}
+#chart-position { padding: 0 !important; display: flex !important; align-items: center !important; }
+#chart-position textarea, #chart-position input {
+    height: 48px !important;
+    min-height: 48px !important;
+    text-align: center !important;
+    font-weight: 700 !important;
+    line-height: 24px !important;
+    padding: 11px 0 !important;
+    box-sizing: border-box !important;
+}
+
 .gradio-container {
     max-width: 1260px !important;
     margin: 0 auto !important;
@@ -348,7 +371,14 @@ def load_csv(file_path):
         )
 
         file_name = Path(file_path).name
-        df = pd.read_csv(file_path)
+        problem = check_csv_file(str(file_path))
+        if problem:
+            raise ValueError(problem)
+        df = read_analysis_csv(file_path)
+        if not df.empty:
+            problem = check_dataframe(df)
+            if problem:
+                raise ValueError(problem)
 
         debug_log(
             "DATASET",
@@ -462,7 +492,7 @@ def analyze_question_with_chart(
                 "Preparing supporting data for frontend",
             )
 
-            result_df = pd.DataFrame(table)
+            result_df = order_temporal_table(pd.DataFrame(table), question)
 
             result_df = result_df.drop(
                 columns=["index", "level_0"],
@@ -506,7 +536,9 @@ def analyze_question_with_chart(
                     "Checking structured data for visualization",
                 )
 
-                figure = build_chart(result_df)
+                figure = build_chart(result_df, question=question)
+                # isinstance(figure.layout.meta, dict) before applying
+                # this branch.
                 if figure is not None and isinstance(figure.layout.meta, dict):
                     labels = figure.layout.meta.get("category_index")
                     if labels:
@@ -558,7 +590,8 @@ def analyze_question(
     job=None,
     context=None,
 ):
-    """Preserve the existing text-only analysis interface."""
+    # Preserve the existing text-only analysis interface using the supplied inputs
+    # and returning the appropriate result for the calling code.
 
     answer, _ = analyze_question_with_chart(
         question,
@@ -615,7 +648,20 @@ def send_message(question, history, csv_path):
     return history, ""
 
 
-# Stream progress for a session-scoped analysis, return its answer and chart, and release job state during cleanup.
+def chart_updates(figure, question):
+    # Keep the previous visualization unless a new figure is available.
+    if figure is None:
+        return gr.skip(), gr.skip()
+    return (
+        gr.update(value=figure, visible=True),
+        gr.update(value=question, visible=True),
+    )
+
+
+def clear_chart():
+    return gr.update(value=None, visible=False), gr.update(value="", visible=False)
+
+
 def send_controlled_message(
     question,
     history,
@@ -630,7 +676,7 @@ def send_controlled_message(
             history,
             "",
             *stop_processing(),
-            gr.skip(),
+            *chart_updates(None, question),
         )
         return
 
@@ -732,7 +778,7 @@ def send_controlled_message(
             pending_history,
             "",
             *start_processing(),
-            gr.update(value=None, visible=False),
+            *chart_updates(None, question),
         )
 
         print(
@@ -815,10 +861,7 @@ def send_controlled_message(
             list(history),
             "",
             *start_processing(),
-            gr.update(
-                value=figure,
-                visible=figure is not None,
-            ),
+            *chart_updates(figure, question),
         )
 
     finally:
@@ -841,14 +884,57 @@ def send_controlled_message(
         list(history),
         "",
         *stop_processing(),
-        gr.update(
-            value=figure,
-            visible=figure is not None,
-        ),
+        *chart_updates(figure, question),
     )
 
 
-# Request cancellation of the active analysis associated with the browser session.
+def navigate_charts(state, offset=0):
+    # Keep a bounded, session-local history of figures, never embed prompts in
+    # exports.
+    entries, index = state or ([], -1)
+    index = max(0, min(len(entries) - 1, index + offset)) if entries else -1
+    state = (entries, index)
+    if index < 0:
+        return (
+            *clear_chart(),
+            state,
+            gr.update(value="0 / 0"),
+            gr.update(interactive=False),
+            gr.update(interactive=False),
+        )
+    figure, question = entries[index]
+    return (
+        *chart_updates(figure, question),
+        state,
+        gr.update(value=f"{index + 1} / {len(entries)}"),
+        gr.update(interactive=index > 0),
+        gr.update(interactive=index < len(entries) - 1),
+    )
+
+
+def send_with_chart_history(question, history, csv_path, state, request: gr.Request):
+    # rules to produce the result required by the calling code.
+    entries, index = state or ([], -1)
+    appended = False
+    # csv_path, request).
+    for update in send_controlled_message(question, history, csv_path, request):
+        plot = update[-2]
+        figure = plot.get("value") if isinstance(plot, dict) else None
+        if figure is not None and not appended:
+            entries = (list(entries) + [(figure, question.strip())])[-20:]
+            index = len(entries) - 1
+            appended = True
+            debug_log("CHART", f"Chart history contains {len(entries)} figures")
+        # Disable navigation during analysis to avoid stale concurrent state updates.
+        stopped = isinstance(update[2], dict) and update[2].get("visible") is True
+        yield (
+            *update[:-2],
+            *navigate_charts((entries, index))[:4],
+            gr.update(interactive=stopped and index > 0),
+            gr.update(interactive=stopped and index < len(entries) - 1),
+        )
+
+
 def cancel_active_analysis(request: gr.Request):
     session_id = request.session_hash
 
@@ -927,6 +1013,7 @@ def stop_processing():
 
 with gr.Blocks(title="Business Insights | Data Analysis") as demo:
     dataset_state = gr.State(value=None)
+    chart_history = gr.State(value=([], -1))
 
     with gr.Column(elem_id="header"):
         gr.Markdown(
@@ -1036,6 +1123,26 @@ with gr.Blocks(title="Business Insights | Data Analysis") as demo:
                 variant="secondary",
             )
 
+    # Manage the resources required for the following operations.
+    with gr.Row(elem_id="chart-navigation", equal_height=True):
+        previous_chart = gr.Button(
+            "← Previous chart", interactive=False, elem_id="chart-previous"
+        )
+        chart_position = gr.Textbox(
+            value="0 / 0",
+            show_label=False,
+            interactive=False,
+            container=False,
+            elem_id="chart-position",
+        )
+        next_chart = gr.Button("Next chart →", interactive=False, elem_id="chart-next")
+
+    chart_question = gr.Textbox(
+        label="Chart generated for",
+        interactive=False,
+        visible=False,
+        lines=2,
+    )
     analysis_plot = gr.Plot(
         label="Business Data Visualization",
         show_label=False,
@@ -1062,13 +1169,29 @@ with gr.Blocks(title="Business Insights | Data Analysis") as demo:
         ],
     )
 
+    chart_outputs = [
+        analysis_plot,
+        chart_question,
+        chart_history,
+        chart_position,
+        previous_chart,
+        next_chart,
+    ]
+    previous_chart.click(
+        lambda state: navigate_charts(state, -1),
+        inputs=[chart_history],
+        outputs=chart_outputs,
+    )
+    next_chart.click(
+        lambda state: navigate_charts(state, 1),
+        inputs=[chart_history],
+        outputs=chart_outputs,
+    )
+
     load_button.click(
-        fn=lambda: gr.update(
-            value=None,
-            visible=False,
-        ),
+        fn=lambda: navigate_charts(None),
         inputs=None,
-        outputs=[analysis_plot],
+        outputs=chart_outputs,
         queue=False,
     )
 
@@ -1086,17 +1209,18 @@ with gr.Blocks(title="Business Insights | Data Analysis") as demo:
             send_button.click,
             question_input.submit,
         ],
-        fn=send_controlled_message,
+        fn=send_with_chart_history,
         inputs=[
             question_input,
             chatbot,
             dataset_state,
+            chart_history,
         ],
         outputs=[
             chatbot,
             question_input,
             *processing_controls,
-            analysis_plot,
+            *chart_outputs,
         ],
         show_progress="hidden",
         concurrency_limit=None,
@@ -1114,11 +1238,11 @@ with gr.Blocks(title="Business Insights | Data Analysis") as demo:
     clear_button.click(
         fn=lambda: (
             [],
-            gr.update(value=None, visible=False),
+            *navigate_charts(None),
         ),
         outputs=[
             chatbot,
-            analysis_plot,
+            *chart_outputs,
         ],
     )
 

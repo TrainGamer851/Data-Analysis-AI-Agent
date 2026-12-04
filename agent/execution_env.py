@@ -132,7 +132,7 @@ def prepare_sandbox() -> str | None:
                 "image",
                 "inspect",
                 "-f",
-                "{{.Config.Labels.pandas}}",
+                '{{.Config.Labels.pandas}}|{{index .Config.Labels "sandbox_dependencies"}}',
                 IMAGE,
             ],
             capture_output=True,
@@ -153,8 +153,7 @@ def prepare_sandbox() -> str | None:
                 f"Installed image pandas version: {image_version}",
             )
 
-        # Update `_image_ready` when `r.returncode == 0 and image_version == pd.__version__`.
-        if r.returncode == 0 and image_version == pd.__version__:
+        if r.returncode == 0 and image_version == f"{pd.__version__}|2":
             _image_ready = True
 
             timer.finish("Existing sandbox image verified")
@@ -286,17 +285,9 @@ def execute_code(
     memory_mb: int = 1024,
     max_rows: int = MAX_ROWS,
 ) -> dict:
-    """Run code with `df`, `pd`, `np` available; the code must set `result`.
-
-    Returns{
-        success,
-        result,
-        result_type ("table"|"scalar"|"object"),
-        stdout,
-        error
-        }.
-    DataFrames and Series come back as a list of row dicts.
-    """
+    # Run code with `df`, `pd`, `np` available; the code must set `result` using
+    # the supplied inputs and returning the appropriate result for the calling
+    # code.
     timer = DebugTimer("EXECUTION")
 
     debug_log(

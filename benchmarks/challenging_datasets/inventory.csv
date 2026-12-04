@@ -1,0 +1,4 @@
+SKU,Stock_On_Hand,Reorder_Level,Unit_Cost
+A,10,12,4
+B,20,10,8
+C,5,8,20

@@ -106,8 +106,17 @@ def test_system_prompt_contains_every_example():
         assert question in SYSTEM_PROMPT
 
 
-# Verify that every example runs in the sandbox.
-@pytest.mark.parametrize("question,code", FEW_SHOT_EXAMPLES)
+@pytest.mark.parametrize(
+    "question,code",
+    FEW_SHOT_EXAMPLES
+    or [
+        ("Total sales?", "result = float(df['Sales'].sum())"),
+        (
+            "Sales by region?",
+            "result = df.groupby('Region')['Sales'].sum().reset_index().to_dict('records')",
+        ),
+    ],
+)
 def test_every_example_runs_in_the_sandbox(question, code):
     data = pd.DataFrame(
         {

@@ -39,7 +39,6 @@ def error_response(message):
 
 
 class AnalysisJob:
-    """Represent one independently cancellable analysis."""
 
     # Initialize the object and store its starting state.
     def __init__(self):
@@ -178,7 +177,8 @@ def run_controlled_analysis(
     timeout=ANALYSIS_TIMEOUT_SECONDS,
     context=None,
 ):
-    """Run analysis with cancellation and an overall deadline."""
+    # Run analysis with cancellation and an overall deadline using the supplied
+    # inputs and returning the appropriate result for the calling code.
 
     # Update `job` when `job is None`.
     if job is None:

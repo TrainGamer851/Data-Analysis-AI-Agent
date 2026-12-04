@@ -118,4 +118,147 @@ def test_runner_uses_planner_without_model(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "run_agent", forbidden)
     out = runner.run_analysis(str(path), "Calculate ROAS", explain=True)
     assert out["error"] is None
-    assert "**6**" in out["answer"]
+    # Verify the expected behavior against the test assertion.
+    assert "**6.00×**" in out["answer"]
+
+
+@pytest.mark.parametrize(
+    "question,expected",
+    [
+        ("Calculate return on advertising spend (ROAS).", "**2.57×**"),
+        ("Now calculate marketing ROI using the same data.", "**157.14%**"),
+        ("What is the return on advertising spend?", "**2.57×**"),
+    ],
+)
+def test_marketing_intent_variants(question, expected):
+    # Verify that marketing intent variants behaves as expected under the supplied
+    # test conditions and preserves the required application behavior.
+    df = pd.DataFrame({"Generated_Revenue": [9000], "Advertising_Spend": [3500]})
+    # Verify the expected behavior against the test assertion.
+    assert expected in try_planned_analysis(df, question)["answer"]
+
+
+def test_headcount_alias_counts_unique_ids():
+    # Verify that headcount alias counts unique ids behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    df = pd.DataFrame({"Employee_ID": ["A", "A", "B"]})
+    # Verify the expected behavior against the test assertion.
+    assert "**2**" in try_planned_analysis(df, "Calculate headcount.")["answer"]
+
+
+def test_scoped_marketing_intent_not_silently_aggregated():
+    # Verify that scoped marketing intent not silently aggregated behaves as
+    # expected under the supplied test conditions and preserves the required
+    # application behavior.
+    # Verify the expected behavior against the test assertion.
+    assert (
+        try_planned_analysis(
+            pd.DataFrame({"Revenue": [100]}),
+            "Now calculate marketing ROI by region using the same data.",
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize("ids", [["A", "A"], ["A", None], ["A", " "]])
+def test_inventory_ambiguous_identifiers(ids):
+    # Verify that inventory ambiguous identifiers behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    df = pd.DataFrame({"SKU": ids, "Stock_On_Hand": [2, 3], "Unit_Cost": [10, 20]})
+    result = try_planned_analysis(df, "Calculate total inventory value.")
+    # Verify the expected behavior against the test assertion.
+    assert "Confirm whether rows" in result["answer"]
+    # Verify the expected behavior against the test assertion.
+    assert "**80**" not in result["answer"]
+
+
+@pytest.mark.parametrize(
+    "result, rejected", [(6, False), (5, True), (float("inf"), True), (True, True)]
+)
+def test_independent_fallback_scalar(result, rejected):
+    # Verify that independent fallback scalar behaves as expected under the
+    # supplied test conditions and preserves the required application behavior.
+    from agent.calculation_library import validate_fallback_scalar
+
+    df = pd.DataFrame({"X": [1, 2, 3]})
+    # Verify the expected behavior against the test assertion.
+    assert (
+        bool(validate_fallback_scalar(df, "Calculate sum of column X.", result))
+        is rejected
+    )
+    # Verify the expected behavior against the test assertion.
+    assert validate_fallback_scalar(df, "Compare X by region", result) is None
+
+
+@pytest.mark.parametrize(
+    "rows,rejected",
+    [
+        ([{"Region": "A", "Total": 6}, {"Region": "B", "Total": 3}], False),
+        ([{"Region": "A", "Total": 5}, {"Region": "B", "Total": 3}], True),
+        ([{"Region": "A", "Total": 6}, {"Region": "A", "Total": 6}], True),
+        ([{"Region": "A", "Total": 6}], True),
+    ],
+)
+def test_independent_grouped_aggregate(rows, rejected):
+    # Verify that independent grouped aggregation rejects incorrect values, duplicate labels and incomplete group coverage while accepting correct results.
+    from agent.calculation_library import validate_fallback_grouped
+
+    df = pd.DataFrame({"Region": ["A", "A", "B"], "Sales": [2, 4, 3]})
+    assert (
+        bool(
+            validate_fallback_grouped(
+                df, "Calculate sum of column Sales by column Region.", rows
+            )
+        )
+        is rejected
+    )
+
+
+def test_independent_grouped_ratio():
+    # Verify that grouped ratios use summed measures rather than averaging row ratios and reject results with inconsistent values.
+    from agent.calculation_library import validate_fallback_grouped
+
+    df = pd.DataFrame({"Region": ["A", "A"], "Sales": [2, 8], "Units": [1, 8]})
+    question = "Calculate ratio of sum of column Sales to sum of column Units by column Region."
+    assert (
+        validate_fallback_grouped(df, question, [{"Region": "A", "Ratio": 10 / 9}])
+        is None
+    )
+    assert validate_fallback_grouped(df, question, [{"Region": "A", "Ratio": 1.5}])
+
+
+@pytest.mark.parametrize(
+    "question,result,rejected",
+    [
+        ('Calculate sum of column Sales where column Region equals "A".', 6, False),
+        ('Calculate sum of column Sales where column Region equals "A".', 9, True),
+        ('Calculate sum of column Sales where column Region equals "C".', 0, True),
+        (
+            "Show percentage contribution of column Sales by column Region.",
+            [{"Region": "A", "Share": 200 / 3}, {"Region": "B", "Share": 100 / 3}],
+            False,
+        ),
+        (
+            "Show percentage contribution of column Sales by column Region.",
+            [{"Region": "A", "Share": 50}, {"Region": "B", "Share": 50}],
+            True,
+        ),
+        (
+            "Rank groups of column Region by sum of column Sales descending.",
+            [{"Region": "A", "Total": 6}, {"Region": "B", "Total": 3}],
+            False,
+        ),
+        (
+            "Rank groups of column Region by sum of column Sales descending.",
+            [{"Region": "B", "Total": 3}, {"Region": "A", "Total": 6}],
+            True,
+        ),
+    ],
+)
+def test_extended_fallback_validation(question, result, rejected):
+    # Verify independent validation of exact filters, percentage contributions and group ranking order using known source totals and incorrect alternatives.
+    from agent.calculation_library import validate_fallback_extended
+
+    df = pd.DataFrame({"Region": ["A", "A", "B"], "Sales": [2, 4, 3]})
+    # Compare the validation decision with the independently specified expected outcome.
+    assert bool(validate_fallback_extended(df, question, result)) is rejected

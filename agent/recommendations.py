@@ -1,6 +1,6 @@
 import re
 from agent.calculation_library import ratio, display, CalculationError
-from agent.result_formatter import escape_text
+from agent.result_formatter import escape_text, format_formula
 from agent.debug_logger import debug_log
 from agent.research import try_research
 
@@ -29,8 +29,7 @@ def try_recommendation(df, question):
             "roas": "ROAS",
             "marketing roi": "Marketing ROI (advertising-return proxy)",
         }.get(metric, metric.capitalize())
-        answer = f"**Dataset finding**\n\n{label}: **{display(value, unit)}**.\n\nCalculation: {escape_text(formula)}.\n\n**Recommended next step**\n\n{GUIDANCE[metric]}\n\n**Limitations**\n\nAssumes compatible reporting periods and additive inputs. No external benchmark for this business or causal effect has been established."
-        # Update `external` when `match[2]`.
+        answer = f"**Dataset finding**\n\n{label}: **{display(value, unit)}**.\n\nCalculation: {format_formula(formula)}.\n\n**Recommended next step**\n\n{GUIDANCE[metric]}\n\n**Limitations**\n\nAssumes compatible reporting periods and additive inputs. No external benchmark for this business or causal effect has been established."
         if match[2]:
             external = try_research(f"Research {match[2]} for {match[3]}")
             answer += (

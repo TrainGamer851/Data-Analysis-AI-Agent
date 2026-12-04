@@ -4,6 +4,8 @@ import re
 import pandas as pd
 
 from agent.debug_logger import debug_log, DebugTimer
+from agent.calculation_library import CalculationError, resolve_column, numeric, display
+from agent.currency_units import get_explicit_currency
 
 from agent.annual_metrics import (
     parse_order_dates,
@@ -511,7 +513,173 @@ def resolve_previous_context(context):
     return previous
 
 
-# Return a deterministic answer or None for AI fallback.
+def explicit_context_intent(question, previous=None):
+    # Recognize explicit column based requests and bounded follow ups without guessing missing metrics or carrying unrelated analytical context forward.
+    q = question.strip().rstrip("?.!").strip()
+    match = re.fullmatch(
+        r"(?:show |calculate )?(?:the )?total of column (.+?) by column (.+?)(?: where (.+))?",
+        q,
+        re.I,
+    )
+    if match:
+        metric, group, conditions = match.groups()
+        filters = []
+        if conditions:
+            for condition in re.split(r" and column ", conditions, flags=re.I):
+                condition = re.sub(r"^column ", "", condition, flags=re.I)
+                equality = re.fullmatch(r"(.+?) equals (.+)", condition, re.I)
+                dates = re.fullmatch(
+                    r"(.+?) between (\d{4}-\d{2}-\d{2}) and (\d{4}-\d{2}-\d{2})",
+                    condition,
+                    re.I,
+                )
+                if equality:
+                    filters.append((equality[1], "equals", equality[2]))
+                elif dates:
+                    filters.append((dates[1], "between", (dates[2], dates[3])))
+                else:
+                    return dict(kind="invalid")
+        return dict(
+            metric=metric, group=group, filters=filters, kind="table", direction=None
+        )
+    # Do not inherit context from an unrelated or unsupported request.
+    if previous is None or previous.get("kind") == "invalid":
+        return None
+    match = re.fullmatch(r"(?:now )?show total of column (.+?) instead", q, re.I)
+    # Change the metric while retaining the original grouping and filter.
+    if match:
+        return {**previous, "metric": match[1], "kind": "table", "direction": None}
+    match = re.fullmatch(r"(?:now )?filter column (.+?) to (.+)", q, re.I)
+    # Replace the single active filter rather than silently combining incompatible filters.
+    if match:
+        return {
+            **previous,
+            "filters": [(match[1], "equals", match[2])],
+            "kind": "table",
+            "direction": None,
+        }
+    # Remove the filter only when explicitly requested.
+    if q.lower() in ("remove the filter", "remove all filters"):
+        return {**previous, "filters": [], "kind": "table", "direction": None}
+    match = re.fullmatch(
+        r"which group has the (highest|lowest) total|which group is (highest|lowest)",
+        q,
+        re.I,
+    )
+    # Rank the current grouped metric without changing its scope.
+    if match:
+        return {**previous, "kind": "rank", "direction": (match[1] or match[2]).lower()}
+    # Retain the ranking criterion when calculating the selected group's contribution.
+    if (
+        q.lower()
+        in (
+            "what percentage does that group contribute",
+            "what is its share",
+            "what percentage is that",
+        )
+        and previous["direction"]
+    ):
+        return {**previous, "kind": "share"}
+    # Unsupported questions terminate this explicit context chain.
+    return None
+
+
+def try_explicit_context(df, question, context):
+    # Recalculate explicit conversational requests from current dataset records while preserving supported filters and rejecting ambiguous group references or invalid inputs.
+    previous = None
+    # Reconstruct intent only from completed turns, never from historical numerical answers.
+    for message in build_conversation_context(context):
+        if message["role"] == "user":
+            previous = explicit_context_intent(message["content"], previous)
+        elif (
+            message["content"]
+            .lower()
+            .replace("**", "")
+            .startswith("clarification needed:")
+        ):
+            previous = None
+    intent = explicit_context_intent(question, previous)
+    # Allow existing routes to handle questions outside this grammar.
+    if intent is None:
+        return None
+    if intent["kind"] == "invalid":
+        return clarification("Use explicit column equality filters or ISO date ranges.")
+    try:
+        metric = resolve_column(df, intent["metric"])
+        group = resolve_column(df, intent["group"])
+        scoped = df
+        scope = "all records"
+        scopes = []
+        for name, operator, value in intent["filters"]:
+            field = resolve_column(df, name)
+            if operator == "equals":
+                mask = scoped[field].astype("string").eq(value).fillna(False)
+                scopes.append(f"{field} = {value}")
+            else:
+                dates = parse_order_dates(scoped[field])
+                start, end = map(pd.Timestamp, value)
+                if dates is None or dates.isna().any() or start > end:
+                    raise CalculationError(
+                        "Use valid, unambiguous dates and an ordered date range."
+                    )
+                mask = dates.between(start, end)
+                scopes.append(f"{field} between {value[0]} and {value[1]}")
+            scoped = scoped.loc[mask]
+        if scopes:
+            scope = "; ".join(scopes)
+        # Reject missing grouping labels and empty selections before aggregation.
+        if scoped.empty or scoped[group].isna().any() or group == metric:
+            raise CalculationError(
+                "Select distinct grouping and metric columns with nonempty, complete groups."
+            )
+        values = numeric(scoped, metric)
+        totals = (
+            pd.Series(values)
+            .groupby(scoped[group].reset_index(drop=True), sort=False, observed=True)
+            .sum()
+        )
+        # Guard against overflow and ambiguous displayed labels.
+        if not totals.map(math.isfinite).all() or not totals.index.map(str).is_unique:
+            raise CalculationError(
+                "Group totals or labels cannot be represented reliably."
+            )
+        unit = get_explicit_currency(metric)
+        debug_log(
+            "CONTEXTUAL",
+            f"Explicit grouped calculation: {metric} by {group}; scope={scope}",
+        )
+        if intent["kind"] == "table":
+            rows = [
+                {group: str(label), f"Total {metric}": float(value)}
+                for label, value in totals.items()
+            ]
+            return response(f"Total {metric} by {group} ({scope}).", rows)
+        selected = unique_winner(totals, intent["direction"])
+        # A singular reference must not select an arbitrary member of a tie.
+        if selected is None:
+            return clarification(
+                "Multiple groups share the ranking. Which group do you mean?"
+            )
+        value = float(totals.loc[selected])
+        # Calculate contribution against the full retained scope, not just the winning group.
+        if intent["kind"] == "share":
+            denominator = float(totals.sum())
+            if (totals < 0).any() or not math.isfinite(denominator) or denominator <= 0:
+                raise CalculationError(
+                    "Contribution requires nonnegative group totals and a positive finite total."
+                )
+            return response(
+                f"**{selected}** contributes **{value / denominator * 100:.2f}%** of total {metric} ({scope})."
+            )
+        # Report the unique ranked group using only explicitly identified currency units.
+        return response(
+            f"**{selected}** has the {intent['direction']} total {metric}: **{display(value, unit)}** ({scope})."
+        )
+    except (CalculationError, TypeError, ValueError, OverflowError) as exc:
+        # Request clarification instead of passing a recognized but invalid calculation to AI fallback.
+        return clarification(str(exc))
+
+
 def try_contextual_analysis(df, question, context=None):
 
     debug_log(
@@ -523,6 +691,11 @@ def try_contextual_analysis(df, question, context=None):
         "CONTEXTUAL",
         f"Current question: {question}",
     )
+
+    explicit = try_explicit_context(df, question, context)
+    # Prefer the explicit column grammar when it recognizes the current request.
+    if explicit is not None:
+        return explicit
 
     previous = resolve_previous_context(context)
 
